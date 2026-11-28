@@ -125,9 +125,12 @@ export class Car {
     this.controlType = controlType;
     this.useBrain = controlType === 'AI';
 
-    // Track progression & fitness shaping accumulators
+    // Track progression, lap counter & fitness shaping accumulators
     this.distance = 0;
     this.bestDistance = 0;
+    this.laps = 0;
+    this.bestLaps = 0;
+    this.completedNewLap = false;
     this.fitness = 0;
     this._lastArcPos = null;
 
@@ -168,9 +171,11 @@ export class Car {
     this.bounds = getPolyBounds(this.polygon);
     this.damaged = this.#assessDamage(world.borders, world.obstacles);
 
-    // Update progression & lateral centering along the track centerline
-    const { progress, centerOffset, trackAngle } = world.updateCarMetrics(this);
+    // Update progression, lap counter & lateral centering along the track centerline
+    const { progress, centerOffset, trackAngle, completedNewLap } =
+      world.updateCarMetrics(this);
     this.distance = progress;
+    this.completedNewLap = completedNewLap;
 
     const halfWidth = world.trackWidth * 0.5;
     const normOffset = clamp(centerOffset / halfWidth, 0, 1);

@@ -47,13 +47,13 @@ body {
 /* Floating HUD Panel (Top-Right) */
 .hud-panel {
   position: fixed;
-  top: 14px;
+  top: 12px;
   right: 16px;
   width: 320px;
-  max-height: calc(100vh - 280px);
+  max-height: calc(100vh - 274px);
   overflow-y: auto;
   scrollbar-width: thin;
-  padding: 13px 14px;
+  padding: 12px 13px;
   background: var(--bg-panel);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -62,12 +62,12 @@ body {
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   z-index: 10;
 }
 
 .hud-panel.brain-collapsed {
-  max-height: calc(100vh - 28px);
+  max-height: calc(100vh - 26px);
 }
 
 .hud-header {
@@ -98,14 +98,14 @@ body {
 }
 
 .hud-header h1 {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .brain-badge {
-  font-size: 0.67rem;
+  font-size: 0.66rem;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 999px;
@@ -123,15 +123,11 @@ body {
 /* Segmented Controls */
 .segmented-control {
   display: flex;
-  padding: 3px;
+  padding: 2px;
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border-radius: 8px;
   gap: 3px;
-}
-
-.segmented-control.compact {
-  padding: 2px;
 }
 
 .seg-btn {
@@ -140,7 +136,7 @@ body {
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 500;
   padding: 5px 8px;
   border-radius: 6px;
@@ -151,7 +147,7 @@ body {
 .segmented-control.compact .seg-btn {
   padding: 4px 6px;
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.73rem;
 }
 
 .seg-btn:hover {
@@ -175,14 +171,14 @@ body {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  padding: 7px 10px;
+  padding: 6px 9px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .stat-label {
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -190,7 +186,7 @@ body {
 
 .stat-value {
   font-family: var(--font-mono);
-  font-size: 0.9rem;
+  font-size: 0.87rem;
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
@@ -200,11 +196,55 @@ body {
   color: var(--accent);
 }
 
+/* Procedural Track Generator Block */
+.track-section {
+  background: rgba(24, 34, 52, 0.42);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.track-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.track-seed-readout {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.track-laps-readout {
+  color: var(--pos-teal);
+  font-weight: 600;
+}
+
+.track-btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.track-new-btn {
+  flex: 1;
+}
+
+.track-default-btn {
+  padding-left: 11px;
+  padding-right: 11px;
+}
+
 /* Sliders & Toggles */
 .controls-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .controls-section[hidden] {
@@ -214,20 +254,20 @@ body {
 .control-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .control-label-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--text-secondary);
 }
 
 .control-readout {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -236,7 +276,7 @@ input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.2);
   outline: none;
@@ -268,15 +308,25 @@ input[type='range']::-moz-range-thumb {
   cursor: pointer;
 }
 
-/* Switch Toggle */
+/* Switch Toggles */
+.dual-toggle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
 .toggle-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.77rem;
+  font-size: 0.74rem;
   color: var(--text-secondary);
   cursor: pointer;
   padding: 1px 0;
+}
+
+.toggle-row[hidden] {
+  display: none;
 }
 
 .toggle-row input {
@@ -287,8 +337,9 @@ input[type='range']::-moz-range-thumb {
 
 .toggle-switch {
   position: relative;
-  width: 34px;
-  height: 18px;
+  width: 32px;
+  height: 17px;
+  flex-shrink: 0;
   background: rgba(148, 163, 184, 0.22);
   border-radius: 999px;
   transition: background-color 0.18s ease;
@@ -299,8 +350,8 @@ input[type='range']::-moz-range-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #f8fafc;
   transition: transform 0.18s ease;
@@ -311,7 +362,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .toggle-row input:checked + .toggle-switch::after {
-  transform: translateX(16px);
+  transform: translateX(15px);
 }
 
 /* Action Buttons */
@@ -333,10 +384,10 @@ input[type='range']::-moz-range-thumb {
 
 .btn {
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 7px 10px;
+  border-radius: 7px;
+  padding: 6px 9px;
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
@@ -384,10 +435,9 @@ input[type='range']::-moz-range-thumb {
 /* Status Toast */
 .hud-toast {
   display: none;
-  font-size: 0.71rem;
+  font-size: 0.7rem;
   color: var(--accent);
   text-align: center;
-  padding-top: 1px;
 }
 
 .hud-toast.active {
@@ -398,7 +448,7 @@ input[type='range']::-moz-range-thumb {
 .brain-panel {
   position: fixed;
   right: 16px;
-  bottom: 14px;
+  bottom: 12px;
   width: 320px;
   background: var(--bg-panel);
   backdrop-filter: blur(14px);
@@ -419,12 +469,12 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px 6px;
+  padding: 7px 12px 5px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.1);
 }
 
 .brain-panel-title {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-secondary);

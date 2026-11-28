@@ -7,6 +7,8 @@ import { lerp, clamp } from './utils.js';
 const STORAGE_KEY = 'autoCars_bestBrain_v2';
 const LEGACY_STORAGE_KEY = 'autoCars_bestBrain_v1';
 const PIXELS_PER_METER = 10;
+const AUTO_ROTATE_GENS = 5;
+const AUTO_ROTATE_LAPS = 2;
 
 // DOM Elements
 const canvas = document.getElementById('simCanvas');
@@ -22,6 +24,14 @@ const labelAlive = document.getElementById('labelAlive');
 const statAlive = document.getElementById('statAlive');
 const statGenBest = document.getElementById('statGenBest');
 const statAllTimeBest = document.getElementById('statAllTimeBest');
+
+// Track Generator DOM Elements
+const statTrackSeed = document.getElementById('statTrackSeed');
+const statBestLaps = document.getElementById('statBestLaps');
+const btnNewTrack = document.getElementById('btnNewTrack');
+const btnDefaultTrack = document.getElementById('btnDefaultTrack');
+const rowAutoRotate = document.getElementById('rowAutoRotate');
+const chkAutoRotate = document.getElementById('chkAutoRotate');
 
 const aiParamsSection = document.getElementById('aiParamsSection');
 const sliderMutation = document.getElementById('sliderMutation');
@@ -58,6 +68,9 @@ const state = {
   simSpeed: 1,
   showSensors: true,
   showBrain: true,
+  autoRotateTrack: false,
+  gensOnCurrentTrack: 0,
+  bestLapsOnTrack: 0,
   cars: [],
   leaderCar: null,
   genBestDistance: 0,
@@ -70,8 +83,8 @@ const state = {
 const camera = {
   x: world.startPose.x,
   y: world.startPose.y,
-  zoom: 0.82,
-  targetZoom: 0.82,
+  zoom: 0.78,
+  targetZoom: 0.78,
   viewportWidth: window.innerWidth,
   viewportHeight: window.innerHeight
 };
@@ -137,6 +150,89 @@ function disposeCars() {
 }
 
 /**
+ * Resets per-track records while keeping evolved neural networks intact.
+ */
+function resetPerTrackMetrics() {
+  state.genBestDistance = 0;
+  state.allTimeBestDistance = 0;
+  state.bestLapsOnTrack = 0;
+  state.gensOnCurrentTrack = 0;
+
+  // Reset track-specific fitness scores so the new track evaluates brains fairly
+  if (state.championEntry) {
+    state.championEntry.fitness = 0;
+    state.championEntry.bestDistance = 0;
+  }
+  if (state.runnerUpEntry) {
+    state.runnerUpEntry.fitness = 0;
+    state.runnerUpEntry.bestDistance = 0;
+  }
+}
+
+/**
+ * Switches to a new procedural track (or restores Default) while preserving
+ * the exact current neural network population and generation count.
+ */
+function changeTrack({ useDefault = false, seed = null, preserveExactPopulation = true } = {}) {
+  // Snapshot active population brains before disposing car physics bodies
+  const existingBrains =
+    preserveExactPopulation && state.mode === 'AI' && state.cars.length > 0
+      ? state.cars.map((c) => ({
+          brain: NeuralNetwork.clone(c.brain),
+          isElite: Boolean(c.isElite)
+        }))
+      : null;
+
+  // Promote current generation leader into championEntry if none stored yet
+  if (state.mode === 'AI' && state.cars.length > 0) {
+    const topCar = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
+    if (topCar && (!state.championEntry || topCar.fitness > state.championEntry.fitness)) {
+      state.championEntry = {
+        brain: NeuralNetwork.clone(topCar.brain),
+        fitness: topCar.fitness,
+        bestDistance: topCar.bestDistance
+      };
+    }
+  }
+
+  world.clearObstacles();
+  if (useDefault) {
+    world.loadDefaultTrack();
+  } else {
+    world.generateTrack(seed);
+  }
+
+  resetPerTrackMetrics();
+
+  if (existingBrains && existingBrains.length > 0) {
+    disposeCars();
+    const { x, y, angle } = world.startPose;
+    const count = state.populationSize;
+
+    for (let i = 0; i < count; i++) {
+      const car = new Car(x, y, 26, 46, 'AI', angle);
+      if (i < existingBrains.length) {
+        car.brain = existingBrains[i].brain;
+        car.isElite = existingBrains[i].isElite;
+      } else if (state.championEntry) {
+        car.brain = NeuralNetwork.clone(state.championEntry.brain);
+        NeuralNetwork.mutate(car.brain, state.mutationRate);
+      }
+      car.sensor.update(world.borders, world.obstacles);
+      state.cars.push(car);
+    }
+    state.leaderCar = state.cars[0];
+    updateBrainBadge();
+    syncHUD();
+  } else {
+    spawnSimulation();
+  }
+
+  camera.x = world.startPose.x;
+  camera.y = world.startPose.y;
+}
+
+/**
  * Fitness-weighted parent selection from the top 5-10 performers.
  */
 function pickWeightedParent(parentPool) {
@@ -184,7 +280,6 @@ function spawnSimulation(parentPool = null) {
 
   const N = state.populationSize;
 
-  // Build effective parent pool if starting from saved brain or existing champion
   let pool = parentPool;
   if (!pool || pool.length === 0) {
     const seed = loadSavedBrain() || (state.championEntry && state.championEntry.brain);
@@ -196,7 +291,6 @@ function spawnSimulation(parentPool = null) {
     }
   }
 
-  // Scale mutation bands smoothly with the HUD Mutation slider (default 15% => 1.0x)
   const scale = state.mutationRate / 0.15;
 
   const eliteCount = pool && pool.length > 0 ? Math.min(2, N) : 0;
@@ -208,12 +302,10 @@ function spawnSimulation(parentPool = null) {
 
     if (pool && pool.length > 0) {
       if (i < eliteCount) {
-        // Exact untouched elites (top 1 and top 2)
         const srcEntry = pool[Math.min(i, pool.length - 1)];
         car.brain = NeuralNetwork.clone(srcEntry.brain);
         car.isElite = true;
       } else if (i < eliteCount + fineCount) {
-        // 40% Fine-tuners: multi-parent crossover + low Gaussian perturbation (0.05 - 0.15)
         const pA = pickWeightedParent(pool);
         const pB = pickWeightedParent(pool);
         car.brain =
@@ -221,15 +313,12 @@ function spawnSimulation(parentPool = null) {
         const rate = lerp(0.05, 0.15, Math.random()) * scale;
         NeuralNetwork.mutate(car.brain, clamp(rate, 0, 1));
       } else if (i < eliteCount + fineCount + explorerCount) {
-        // 40% Explorers: multi-parent crossover + medium/high Gaussian perturbation (0.25 - 0.45)
         const pA = pickWeightedParent(pool);
         const pB = pickWeightedParent(pool);
         car.brain =
           pA === pB ? NeuralNetwork.clone(pA) : NeuralNetwork.crossover(pA, pB);
         const rate = lerp(0.25, 0.45, Math.random()) * scale;
         NeuralNetwork.mutate(car.brain, clamp(rate, 0, 1));
-      } else {
-        // ~15% Fresh random brains (already initialized randomly in Car constructor)
       }
     }
 
@@ -243,14 +332,13 @@ function spawnSimulation(parentPool = null) {
 }
 
 // Breed Next AI Generation using Elitism + Top 5-10 Multi-Parent Selection
-function advanceGeneration() {
+function advanceGeneration({ rotateReason = null } = {}) {
   if (state.mode !== 'AI') {
     spawnSimulation();
     showToast('Car reset to start line');
     return;
   }
 
-  // Sort current generation descending by shaped fitness
   const ranked = [...state.cars].sort((a, b) => b.fitness - a.fitness);
   const parentCount = clamp(Math.round(state.cars.length * 0.16), 5, 10);
 
@@ -262,7 +350,6 @@ function advanceGeneration() {
       bestDistance: c.bestDistance
     }));
 
-  // Preserve all-time champion in slot #0 if a transient generation dipped slightly
   if (parentPool.length > 0) {
     if (
       !state.championEntry ||
@@ -292,6 +379,24 @@ function advanceGeneration() {
   }
 
   state.generation += 1;
+  state.gensOnCurrentTrack += 1;
+
+  // Auto-Rotate Track check: every 5 generations or upon completing 2 full laps
+  const shouldRotate =
+    Boolean(rotateReason) ||
+    (state.autoRotateTrack && state.gensOnCurrentTrack >= AUTO_ROTATE_GENS);
+
+  if (shouldRotate) {
+    world.clearObstacles();
+    const newSeed = world.generateTrack();
+    resetPerTrackMetrics();
+    camera.x = world.startPose.x;
+    camera.y = world.startPose.y;
+    const prefix =
+      rotateReason === 'laps' ? `${AUTO_ROTATE_LAPS} laps mastered!` : 'Auto-rotated';
+    showToast(`${prefix} → Track #${newSeed}`);
+  }
+
   spawnSimulation(parentPool);
 }
 
@@ -307,10 +412,10 @@ function setMode(nextMode) {
 
   aiParamsSection.hidden = isManual;
   brainActionsRow.hidden = isManual;
+  rowAutoRotate.hidden = isManual;
   labelAlive.textContent = isManual ? 'Status' : 'Alive Cars';
   btnNextGen.textContent = isManual ? 'Reset Car (R)' : 'Next Generation';
 
-  // Dim brain visualizer and display Manual Override badge in Manual Mode
   brainPanel.classList.toggle('manual-mode', isManual);
   brainManualBadge.hidden = !isManual;
 
@@ -323,9 +428,13 @@ function setMode(nextMode) {
   camera.y = world.startPose.y;
 }
 
-// Update HUD readouts (Current Gen Best vs All-Time Best)
+// Update HUD readouts (Current Gen Best, Per-Track All-Time Best, Track Seed & Laps)
 function syncHUD() {
   statGeneration.textContent = state.mode === 'AI' ? String(state.generation) : '—';
+  statTrackSeed.textContent = world.isDefaultTrack
+    ? 'Track: Default'
+    : world.trackName;
+  statBestLaps.textContent = `Best Laps: ${state.bestLapsOnTrack}`;
 
   if (state.mode === 'MANUAL') {
     const car = state.cars[0];
@@ -357,6 +466,7 @@ function stepSimulation() {
   let bestAliveCar = null;
   let bestOverallCar = state.cars[0] || null;
   let genMaxDist = 0;
+  let genMaxLaps = 0;
 
   for (let i = 0; i < state.cars.length; i++) {
     const car = state.cars[i];
@@ -366,6 +476,9 @@ function stepSimulation() {
 
     if (car.bestDistance > genMaxDist) {
       genMaxDist = car.bestDistance;
+    }
+    if (car.bestLaps > genMaxLaps) {
+      genMaxLaps = car.bestLaps;
     }
 
     if (!car.damaged) {
@@ -384,8 +497,22 @@ function stepSimulation() {
   if (genMaxDist > state.allTimeBestDistance) {
     state.allTimeBestDistance = genMaxDist;
   }
+  if (genMaxLaps > state.bestLapsOnTrack) {
+    state.bestLapsOnTrack = genMaxLaps;
+  }
 
   state.leaderCar = bestAliveCar || bestOverallCar;
+
+  // Auto-Rotate early if Auto-Rotate is enabled and leading car completes 2 full laps
+  if (
+    state.mode === 'AI' &&
+    state.autoRotateTrack &&
+    state.leaderCar &&
+    state.leaderCar.bestLaps >= AUTO_ROTATE_LAPS
+  ) {
+    advanceGeneration({ rotateReason: 'laps' });
+    return;
+  }
 
   // Automatically start next generation as soon as all AI cars are dead
   if (state.mode === 'AI' && aliveCount === 0 && state.cars.length > 0) {
@@ -398,7 +525,6 @@ function render() {
   ctx.fillStyle = '#0b0f17';
   ctx.fillRect(0, 0, camera.viewportWidth, camera.viewportHeight);
 
-  // Smooth camera tracking & zoom interpolation
   camera.zoom = lerp(camera.zoom, camera.targetZoom, 0.14);
   if (state.leaderCar) {
     camera.x = lerp(camera.x, state.leaderCar.x, 0.12);
@@ -410,17 +536,14 @@ function render() {
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
 
-  // Draw 2D world, grid, track, and obstacles
   world.draw(ctx, camera);
 
-  // Draw non-leading cars semi-transparently first
   for (let i = 0; i < state.cars.length; i++) {
     const car = state.cars[i];
     if (car === state.leaderCar) continue;
     car.draw(ctx, { isLeader: false, showSensors: false });
   }
 
-  // Draw leading car on top at full opacity with optional sensor rays
   if (state.leaderCar) {
     state.leaderCar.draw(ctx, {
       isLeader: true,
@@ -430,7 +553,6 @@ function render() {
 
   ctx.restore();
 
-  // Render leading car's [10, 8, 2] network once per animation frame (not per physics sub-step)
   if (state.showBrain) {
     const activeBrain =
       state.mode === 'AI' && state.leaderCar && state.leaderCar.brain
@@ -453,6 +575,26 @@ function animate() {
 // UI & Canvas Event Bindings
 btnModeAI.addEventListener('click', () => setMode('AI'));
 btnModeManual.addEventListener('click', () => setMode('MANUAL'));
+
+btnNewTrack.addEventListener('click', () => {
+  changeTrack({ useDefault: false, preserveExactPopulation: true });
+  showToast(`Generated ${world.trackName} — brains preserved`);
+});
+
+btnDefaultTrack.addEventListener('click', () => {
+  changeTrack({ useDefault: true, preserveExactPopulation: true });
+  showToast('Restored Default track — brains preserved');
+});
+
+chkAutoRotate.addEventListener('change', (e) => {
+  state.autoRotateTrack = e.target.checked;
+  state.gensOnCurrentTrack = 0;
+  showToast(
+    state.autoRotateTrack
+      ? 'Auto-Rotate ON (every 5 gens or 2 laps)'
+      : 'Auto-Rotate OFF'
+  );
+});
 
 sliderMutation.addEventListener('input', (e) => {
   const pct = Number(e.target.value);
@@ -518,8 +660,7 @@ btnDiscardBrain.addEventListener('click', () => {
   localStorage.removeItem(LEGACY_STORAGE_KEY);
   state.championEntry = null;
   state.runnerUpEntry = null;
-  state.genBestDistance = 0;
-  state.allTimeBestDistance = 0;
+  resetPerTrackMetrics();
   state.generation = 1;
   spawnSimulation(null);
   showToast('Discarded saved brain — reset to random');

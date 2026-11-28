@@ -49,6 +49,29 @@
       </div>
     </section>
 
+    <!-- Procedural Track Generator & Auto-Rotate Controls -->
+    <section class="track-section" aria-label="Track Generator Controls">
+      <div class="track-meta-row">
+        <span class="track-seed-readout" id="statTrackSeed">Track: Default</span>
+        <span class="track-laps-readout" id="statBestLaps">Best Laps: 0</span>
+      </div>
+
+      <div class="track-btn-row">
+        <button type="button" class="btn btn-secondary track-new-btn" id="btnNewTrack">
+          New Track
+        </button>
+        <button type="button" class="btn btn-ghost track-default-btn" id="btnDefaultTrack">
+          Default
+        </button>
+      </div>
+
+      <label class="toggle-row" for="chkAutoRotate" id="rowAutoRotate">
+        <span>Auto-Rotate Track</span>
+        <input type="checkbox" id="chkAutoRotate" />
+        <span class="toggle-switch"></span>
+      </label>
+    </section>
+
     <!-- Evolution Parameters -->
     <section class="controls-section" id="aiParamsSection">
       <div class="control-group">
@@ -95,17 +118,19 @@
         </div>
       </div>
 
-      <label class="toggle-row" for="chkSensors">
-        <span>Show Sensor Rays</span>
-        <input type="checkbox" id="chkSensors" checked />
-        <span class="toggle-switch"></span>
-      </label>
+      <div class="dual-toggle-grid">
+        <label class="toggle-row" for="chkSensors">
+          <span>Sensors</span>
+          <input type="checkbox" id="chkSensors" checked />
+          <span class="toggle-switch"></span>
+        </label>
 
-      <label class="toggle-row" for="chkBrain">
-        <span>Show Brain</span>
-        <input type="checkbox" id="chkBrain" checked />
-        <span class="toggle-switch"></span>
-      </label>
+        <label class="toggle-row" for="chkBrain">
+          <span>Show Brain</span>
+          <input type="checkbox" id="chkBrain" checked />
+          <span class="toggle-switch"></span>
+        </label>
+      </div>
     </section>
 
     <!-- Primary Actions -->

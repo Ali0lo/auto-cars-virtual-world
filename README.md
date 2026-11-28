@@ -1,15 +1,16 @@
 # AutoSim 2D — Autonomous Car Neuroevolution Simulation
 
-A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla JavaScript (ES6 Modules)** and **HTML5 Canvas**. Watch a population of self-driving cars evolve from scratch on a closed-loop circuit using raycast sensors, a continuous `[10, 8, 2]` feedforward neural network, genetic crossover, and a live neural network visualizer.
+A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla JavaScript (ES6 Modules)** and **HTML5 Canvas**. Watch a population of self-driving cars evolve from scratch across procedural closed-loop circuits using raycast sensors, a continuous `[10, 8, 2]` feedforward neural network, genetic crossover, auto-rotate track generalization, and a live neural network visualizer.
 
 ---
 
 ## Features
 
-- **Plain 2D World & Closed-Loop Circuit:**
-  - Viewport-culled infinite coordinate grid with smooth camera tracking and scroll-wheel zoom (`0.3x`–`2.4x`).
-  - Catmull-Rom spline closed-loop track featuring straights, sweeping curves, and an S-bend requiring both left and right steering mastery.
-  - Interactive track obstacles: click anywhere on the road to place or remove static rectangular roadblocks in real time.
+- **Procedural Closed-Loop Track Generator & Auto-Rotate Training:**
+  - **Seeded PRNG (`mulberry32`):** Generates reproducible closed-loop Catmull-Rom circuits (`Track #4821`) from 10–14 radial control points in randomized clockwise/counter-clockwise directions, mixing straights, sweeping turns, and chicanes.
+  - **Strict Geometric Validation:** Automatically verifies zero inner/outer border self-intersections, zero border crossings, and minimum non-local lane clearance before accepting a loop, while keeping the hand-crafted `Default` circuit one click away.
+  - **Seamless Population Preservation & Auto-Rotate:** Switching tracks resets car positions and per-track stats while preserving all evolved neural networks and generation count. Enabling **Auto-Rotate Track** rotates to a brand-new unseen circuit every **5 generations** or as soon as the leader completes **2 full laps**.
+  - **Interactive Obstacles:** Click anywhere on the road to place or remove static rectangular obstacles in real time.
 
 - **Continuous `[10, 8, 2]` Neural Network & Wide-Angle Sensors:**
   - **10 Inputs:** 9 forward/peripheral distance rays (`165°` spread, `280px` range) + normalized vehicle speed (`SPD`).
@@ -19,7 +20,7 @@ A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla Ja
 - **Upgraded Genetic Algorithm & Shaped Fitness:**
   - **Elitism + Multi-Parent Crossover:** Preserves the top 2 brains untouched (`0%` mutation) and breeds offspring from the top 5–10 performers.
   - **Tiered Population Split:** `2` elites, `40%` fine-tuners (`0.05–0.15` Gaussian noise), `40%` explorers (`0.25–0.45` Gaussian noise), and `~15%` fresh random brains to prevent local optima.
-  - **Shaped Fitness:** Driven primarily by max unwrapped centerline arc-length progress, with tie-breaker bonuses for average forward speed, centerline adherence (wall-hugging penalty), and tangent alignment.
+  - **Shaped Fitness & Lap Counting:** Driven primarily by max unwrapped centerline arc-length progress (with exact full-lap detection on any track circumference), plus tie-breaker bonuses for average forward speed, centerline adherence, and tangent alignment.
   - **Stagnation Auto-Advance:** Automatically retires stalled cars (`< 2.0m` progress over `2.5s` or near-zero speed) and rolls over generations seamlessly.
 
 - **Real-Time Neural Network Visualizer (`#brain-panel`):**
@@ -38,16 +39,16 @@ A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla Ja
 ```text
 auto-cars-virtual-world/
 ├── index.html          # Fullscreen simulation canvas, top-right HUD, and bottom-right brain overlay
-├── style.css           # Minimalist dark-glass UI styling and responsive viewport layout
+├── style.css           # Minimalist dark-glass UI styling and non-overlapping viewport layout
 ├── README.md           # Project documentation
 └── js/
-    ├── main.js         # 60 FPS loop, 1x/2x/5x sub-stepping, tiered GA breeding, camera & HUD bindings
-    ├── world.js        # Coordinate grid, Catmull-Rom closed-loop track, arc-length metrics & obstacles
+    ├── main.js         # 60 FPS loop, 1x/2x/5x sub-stepping, tiered GA, auto-rotate & HUD bindings
+    ├── world.js        # Default + procedural Mulberry32 Catmull-Rom track generator, laps & obstacles
     ├── car.js          # 2D vehicle physics, polygon hitbox collisions, stagnation window & fitness
     ├── sensor.js       # 9-ray 165° raycasting distance sensor with AABB segment fast-rejection
     ├── network.js      # Continuous [10, 8, 2] tanh neural network, crossover & Gaussian mutation
     ├── visualizer.js   # HiDPI real-time [10, 8, 2] neural network graph renderer
-    └── utils.js        # Math helpers (lerp, clamp, Box-Muller Gaussian, segment & polygon intersections)
+    └── utils.js        # Math helpers (lerp, clamp, Mulberry32 PRNG, Gaussian, polygon intersections)
 ```
 
 ---
@@ -74,9 +75,11 @@ Then open **http://localhost:8000** in your browser.
 | :--- | :--- |
 | **Left Click on Track** | Place a static rectangular obstacle (click an existing obstacle to remove it) |
 | **Mouse Wheel** | Zoom viewport camera in / out (`0.3x` – `2.4x`) |
+| **New Track / Default** | Generate a fresh seeded procedural circuit or restore Default while preserving brains |
+| **Auto-Rotate Track** | Automatically rotate to a new random track every 5 generations or 2 completed laps |
 | **AI Evolution / Manual Drive** | Switch between autonomous neuroevolution and manual keyboard driving |
 | **`W A S D` / `Arrow Keys`** | Throttle, brake/reverse, and steer in Manual Drive mode (`R` resets car) |
 | **Mutation Scale / Population** | Adjust Gaussian mutation intensity and AI population size (`10` – `120`) |
 | **Simulation Speed (`1x`/`2x`/`5x`)** | Step physics multiple times per frame while keeping 60 FPS rendering |
-| **Show Sensor Rays / Show Brain** | Toggle leading car raycast lines and the bottom-right `[10, 8, 2]` visualizer |
+| **Sensors / Show Brain** | Toggle leading car raycast lines and the bottom-right `[10, 8, 2]` visualizer |
 | **Save / Discard Brain** | Persist or clear the champion neural network in `localStorage` |

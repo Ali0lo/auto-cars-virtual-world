@@ -1,14 +1,40 @@
-import { getPolyBounds, pointInPolygon } from './utils.js';
+import {
+  clamp,
+  mulberry32,
+  normalizeAngle,
+  getIntersection,
+  getPolyBounds,
+  pointInPolygon
+} from './utils.js';
+
+const DEFAULT_WAYPOINTS = [
+  { x: 0, y: 260 },
+  { x: 0, y: -260 },
+  { x: 220, y: -680 },
+  { x: 740, y: -780 },
+  { x: 1260, y: -620 },
+  { x: 1520, y: -180 },
+  { x: 1320, y: 260 },
+  { x: 1020, y: 420 },
+  { x: 1180, y: 820 },
+  { x: 760, y: 1080 },
+  { x: 240, y: 960 },
+  { x: -40, y: 640 }
+];
 
 /**
  * Plain 2D world featuring an infinite subtle coordinate grid,
- * a smooth closed-loop Catmull-Rom track with inner/outer borders,
- * centerline arc-length & lateral offset scoring, and interactive rectangular obstacles.
+ * a Default circuit + seeded Procedural Closed-Loop Catmull-Rom Track Generator,
+ * lap counting, centerline offset metrics, and interactive rectangular obstacles.
  */
 export class World {
   constructor() {
     this.trackWidth = 156;
     this.gridSpacing = 80;
+
+    this.isDefaultTrack = true;
+    this.trackSeed = null;
+    this.trackName = 'Default';
 
     this.centerline = [];
     this.outerLoop = [];
@@ -20,30 +46,148 @@ export class World {
     this.totalTrackLength = 0;
     this.startPose = { x: 0, y: 0, angle: 0 };
 
-    this.#buildDefaultTrack();
+    this.loadDefaultTrack();
   }
 
-  #buildDefaultTrack() {
-    // Closed circuit waypoints featuring straights, sweeping turns, and an S-bend
-    // so evolving cars must master both left and right steering.
-    const waypoints = [
-      { x: 0, y: 260 },
-      { x: 0, y: -260 },
-      { x: 220, y: -680 },
-      { x: 740, y: -780 },
-      { x: 1260, y: -620 },
-      { x: 1520, y: -180 },
-      { x: 1320, y: 260 },
-      { x: 1020, y: 420 },
-      { x: 1180, y: 820 },
-      { x: 760, y: 1080 },
-      { x: 240, y: 960 },
-      { x: -40, y: 640 }
-    ];
+  /**
+   * Restores the original hand-crafted closed-loop circuit (`Default`).
+   */
+  loadDefaultTrack() {
+    this.isDefaultTrack = true;
+    this.trackSeed = null;
+    this.trackName = 'Default';
 
-    const samplesPerSegment = 10;
+    const centerline = this.#sampleClosedSpline(DEFAULT_WAYPOINTS, 10, false);
+    const geom = this.#computeTrackGeometry(centerline, 4);
+    this.#applyTrackGeometry(geom);
+    return this.trackName;
+  }
+
+  /**
+   * Generates a reproducible, validated, non-self-intersecting closed-loop Catmull-Rom track.
+   * Uses 10-14 radial control points with radial modulation and angular jitter to mix
+   * straights, sweeping turns, and tight chicanes in either CW or CCW direction.
+   */
+  generateTrack(seed = null) {
+    const numericSeed =
+      Number.isFinite(seed) && seed > 0
+        ? Math.floor(seed)
+        : Math.floor(1000 + Math.random() * 9000);
+
+    const maxAttempts = 40;
+    let validGeom = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const rng = mulberry32(numericSeed + attempt * 7919);
+      // Gradually calm extreme radial swings if early attempts pinch too tight
+      const calm = Math.max(0.35, 1 - attempt * 0.022);
+      const waypoints = this.#synthesizeWaypoints(rng, calm);
+      const rawCenterline = this.#sampleClosedSpline(waypoints, 11, true);
+      const startIdx = this.#findStraightestStartIndex(rawCenterline);
+
+      // Rotate centerline so startIdx sits consistently near index 4
+      const n = rawCenterline.length;
+      const shift = (startIdx - 4 + n) % n;
+      const rotated = new Array(n);
+      for (let i = 0; i < n; i++) {
+        rotated[i] = rawCenterline[(i + shift) % n];
+      }
+
+      const candidate = this.#computeTrackGeometry(rotated, 4);
+      if (this.#validateTrackGeometry(candidate)) {
+        validGeom = candidate;
+        break;
+      }
+    }
+
+    if (!validGeom) {
+      // Safe oval-chicane fallback guaranteed never to self-intersect
+      const rng = mulberry32(numericSeed);
+      const fallbackPts = [];
+      const count = 12;
+      const dir = rng() < 0.5 ? 1 : -1;
+      for (let i = 0; i < count; i++) {
+        const theta = dir * ((i / count) * Math.PI * 2);
+        const r = 820 + Math.sin(theta * 2) * 110;
+        fallbackPts.push({ x: Math.cos(theta) * r * 1.15, y: Math.sin(theta) * r });
+      }
+      const cl = this.#sampleClosedSpline(fallbackPts, 10, true);
+      validGeom = this.#computeTrackGeometry(cl, 4);
+    }
+
+    this.isDefaultTrack = false;
+    this.trackSeed = numericSeed;
+    this.trackName = `Track #${numericSeed}`;
+    this.#applyTrackGeometry(validGeom);
+    return numericSeed;
+  }
+
+  #synthesizeWaypoints(rng, calm = 1) {
+    // 10 to 14 control points around a closed loop
+    const numPoints = 10 + Math.floor(rng() * 5);
+    const direction = rng() < 0.5 ? 1 : -1; // Randomize CW vs CCW to prevent turn memorization
+    const baseRx = 820 + rng() * 260;
+    const baseRy = 660 + rng() * 220;
+    const angleStep = (Math.PI * 2) / numPoints;
+    const phaseA = rng() * Math.PI * 2;
+    const phaseB = rng() * Math.PI * 2;
+
+    const radii = new Array(numPoints);
+    for (let i = 0; i < numPoints; i++) {
+      const baseTheta = i * angleStep;
+      // Blend macro oval/kidney shape with local chicane indentations & straight extensions
+      const macro =
+        1 +
+        0.16 * calm * Math.sin(2 * baseTheta + phaseA) +
+        0.1 * calm * Math.cos(3 * baseTheta + phaseB);
+      const local = 1 + (rng() * 2 - 1) * 0.28 * calm;
+      radii[i] = clamp(macro * local, 0.56, 1.34);
+    }
+
+    // Light 3-tap smoothing so tight chicanes stay smooth enough for 156px road width
+    const smoothedRadii = new Array(numPoints);
+    for (let i = 0; i < numPoints; i++) {
+      const prev = radii[(i - 1 + numPoints) % numPoints];
+      const next = radii[(i + 1) % numPoints];
+      smoothedRadii[i] = prev * 0.18 + radii[i] * 0.64 + next * 0.18;
+    }
+
+    const rawPoints = [];
+    for (let i = 0; i < numPoints; i++) {
+      const jitter = (rng() * 2 - 1) * angleStep * 0.18 * calm;
+      const theta = direction * (i * angleStep + jitter);
+      const rScale = smoothedRadii[i];
+      rawPoints.push({
+        x: Math.cos(theta) * baseRx * rScale,
+        y: Math.sin(theta) * baseRy * rScale
+      });
+    }
+
+    // Center track around world origin (0, 0)
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < numPoints; i++) {
+      cx += rawPoints[i].x;
+      cy += rawPoints[i].y;
+    }
+    cx /= numPoints;
+    cy /= numPoints;
+
+    for (let i = 0; i < numPoints; i++) {
+      rawPoints[i].x -= cx;
+      rawPoints[i].y -= cy;
+    }
+
+    return rawPoints;
+  }
+
+  /**
+   * Samples a closed Catmull-Rom loop.
+   * Uses centripetal parameterization on procedural tracks to prevent cusps/loops.
+   */
+  #sampleClosedSpline(waypoints, samplesPerSegment = 10, centripetal = false) {
     const n = waypoints.length;
-    this.centerline = [];
+    const pts = [];
 
     for (let i = 0; i < n; i++) {
       const p0 = waypoints[(i - 1 + n) % n];
@@ -53,89 +197,18 @@ export class World {
 
       for (let s = 0; s < samplesPerSegment; s++) {
         const t = s / samplesPerSegment;
-        this.centerline.push(this.#catmullRom(p0, p1, p2, p3, t));
+        pts.push(
+          centripetal
+            ? this.#centripetalCatmullRom(p0, p1, p2, p3, t)
+            : this.#uniformCatmullRom(p0, p1, p2, p3, t)
+        );
       }
     }
 
-    const totalPts = this.centerline.length;
-    const halfWidth = this.trackWidth / 2;
-    this.outerLoop = [];
-    this.innerLoop = [];
-
-    for (let i = 0; i < totalPts; i++) {
-      const prev = this.centerline[(i - 1 + totalPts) % totalPts];
-      const next = this.centerline[(i + 1) % totalPts];
-      const curr = this.centerline[i];
-
-      const dx = next.x - prev.x;
-      const dy = next.y - prev.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const tx = dx / len;
-      const ty = dy / len;
-
-      // Left-hand unit normal relative to forward tangent
-      const nx = ty;
-      const ny = -tx;
-
-      this.outerLoop.push({
-        x: curr.x - nx * halfWidth,
-        y: curr.y - ny * halfWidth
-      });
-      this.innerLoop.push({
-        x: curr.x + nx * halfWidth,
-        y: curr.y + ny * halfWidth
-      });
-    }
-
-    // Precompute border line segments with AABBs for fast raycast & collision rejection
-    this.borders = [];
-    this.#appendLoopSegments(this.outerLoop);
-    this.#appendLoopSegments(this.innerLoop);
-
-    // Precompute centerline segments and cumulative arc-length
-    this.centerSegments = [];
-    let cum = 0;
-    for (let i = 0; i < totalPts; i++) {
-      const a = this.centerline[i];
-      const b = this.centerline[(i + 1) % totalPts];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy) || 1e-6;
-      this.centerSegments.push({
-        a,
-        b,
-        dx,
-        dy,
-        len,
-        lenSq: dx * dx + dy * dy,
-        startArc: cum
-      });
-      cum += len;
-    }
-    this.totalTrackLength = cum;
-
-    // Position the start line along the main straight (midway between waypoint 0 and 1)
-    const startIdx = Math.floor(samplesPerSegment * 0.45);
-    const sp = this.centerline[startIdx];
-    const spNext = this.centerline[(startIdx + 1) % totalPts];
-    const tdx = spNext.x - sp.x;
-    const tdy = spNext.y - sp.y;
-    const tLen = Math.hypot(tdx, tdy) || 1;
-    const utx = tdx / tLen;
-    const uty = tdy / tLen;
-
-    this.startPose = {
-      x: sp.x,
-      y: sp.y,
-      angle: Math.atan2(-utx, -uty),
-      tx: utx,
-      ty: uty,
-      nx: uty,
-      ny: -utx
-    };
+    return pts;
   }
 
-  #catmullRom(p0, p1, p2, p3, t) {
+  #uniformCatmullRom(p0, p1, p2, p3, t) {
     const t2 = t * t;
     const t3 = t2 * t;
 
@@ -156,12 +229,234 @@ export class World {
     return { x, y };
   }
 
-  #appendLoopSegments(loop) {
+  #centripetalCatmullRom(p0, p1, p2, p3, u) {
+    const knotDist = (a, b) => Math.pow(Math.hypot(b.x - a.x, b.y - a.y), 0.5) || 1e-4;
+    const t0 = 0;
+    const t1 = t0 + knotDist(p0, p1);
+    const t2 = t1 + knotDist(p1, p2);
+    const t3 = t2 + knotDist(p2, p3);
+    const t = t1 + (t2 - t1) * u;
+
+    const interp = (a, b, ta, tb) => {
+      const denom = tb - ta || 1e-6;
+      const wA = (tb - t) / denom;
+      const wB = (t - ta) / denom;
+      return {
+        x: a.x * wA + b.x * wB,
+        y: a.y * wA + b.y * wB
+      };
+    };
+
+    const A1 = interp(p0, p1, t0, t1);
+    const A2 = interp(p1, p2, t1, t2);
+    const A3 = interp(p2, p3, t2, t3);
+    const B1 = interp(A1, A2, t0, t2);
+    const B2 = interp(A2, A3, t1, t3);
+    return interp(B1, B2, t1, t2);
+  }
+
+  #findStraightestStartIndex(centerline) {
+    const n = centerline.length;
+    let bestIdx = 0;
+    let lowestCurvature = Infinity;
+
+    for (let i = 0; i < n; i++) {
+      let curvatureSum = 0;
+      for (let k = -2; k <= 4; k++) {
+        const a = centerline[(i + k - 1 + n) % n];
+        const b = centerline[(i + k + n) % n];
+        const c = centerline[(i + k + 1 + n) % n];
+        const ang1 = Math.atan2(b.y - a.y, b.x - a.x);
+        const ang2 = Math.atan2(c.y - b.y, c.x - b.x);
+        curvatureSum += Math.abs(normalizeAngle(ang2 - ang1));
+      }
+      if (curvatureSum < lowestCurvature) {
+        lowestCurvature = curvatureSum;
+        bestIdx = i;
+      }
+    }
+
+    return bestIdx;
+  }
+
+  #computeTrackGeometry(centerline, startIdx = 4) {
+    const totalPts = centerline.length;
+    const halfWidth = this.trackWidth / 2;
+    const outerLoop = [];
+    const innerLoop = [];
+
+    for (let i = 0; i < totalPts; i++) {
+      const prev = centerline[(i - 1 + totalPts) % totalPts];
+      const next = centerline[(i + 1) % totalPts];
+      const curr = centerline[i];
+
+      const dx = next.x - prev.x;
+      const dy = next.y - prev.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const tx = dx / len;
+      const ty = dy / len;
+
+      const nx = ty;
+      const ny = -tx;
+
+      outerLoop.push({
+        x: curr.x - nx * halfWidth,
+        y: curr.y - ny * halfWidth
+      });
+      innerLoop.push({
+        x: curr.x + nx * halfWidth,
+        y: curr.y + ny * halfWidth
+      });
+    }
+
+    const borders = [];
+    this.#appendLoopSegmentsTo(borders, outerLoop);
+    this.#appendLoopSegmentsTo(borders, innerLoop);
+
+    const centerSegments = [];
+    let cum = 0;
+    for (let i = 0; i < totalPts; i++) {
+      const a = centerline[i];
+      const b = centerline[(i + 1) % totalPts];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1e-6;
+      centerSegments.push({
+        a,
+        b,
+        dx,
+        dy,
+        len,
+        lenSq: dx * dx + dy * dy,
+        startArc: cum
+      });
+      cum += len;
+    }
+
+    const sp = centerline[startIdx % totalPts];
+    const spNext = centerline[(startIdx + 1) % totalPts];
+    const tdx = spNext.x - sp.x;
+    const tdy = spNext.y - sp.y;
+    const tLen = Math.hypot(tdx, tdy) || 1;
+    const utx = tdx / tLen;
+    const uty = tdy / tLen;
+
+    const startPose = {
+      x: sp.x,
+      y: sp.y,
+      angle: Math.atan2(-utx, -uty),
+      tx: utx,
+      ty: uty,
+      nx: uty,
+      ny: -utx
+    };
+
+    return {
+      centerline,
+      outerLoop,
+      innerLoop,
+      borders,
+      centerSegments,
+      totalTrackLength: cum,
+      startPose
+    };
+  }
+
+  /**
+   * Validates that inner/outer borders never self-intersect, cross each other,
+   * fold sharply, or pinch opposite sides of the track too close together.
+   */
+  #validateTrackGeometry(geom) {
+    const { centerline, outerLoop, innerLoop } = geom;
+    const n = centerline.length;
+
+    // 1. Check local turning angle & minimum segment length so inner border never folds
+    for (let i = 0; i < n; i++) {
+      const prev = centerline[(i - 1 + n) % n];
+      const curr = centerline[i];
+      const next = centerline[(i + 1) % n];
+
+      const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+      if (d1 < 8) return false;
+
+      const a1 = Math.atan2(curr.y - prev.y, curr.x - prev.x);
+      const a2 = Math.atan2(next.y - curr.y, next.x - curr.x);
+      if (Math.abs(normalizeAngle(a2 - a1)) > 0.33) {
+        return false;
+      }
+    }
+
+    // 2. Non-local centerline clearance check (prevents narrow pinches between opposite lanes)
+    const minNonLocalClearanceSq = Math.pow(this.trackWidth * 1.65, 2);
+    const minIndexGap = 10;
+    for (let i = 0; i < n; i++) {
+      const pi = centerline[i];
+      for (let j = i + minIndexGap; j < n; j++) {
+        if (n - (j - i) < minIndexGap) continue;
+        const pj = centerline[j];
+        const dx = pi.x - pj.x;
+        const dy = pi.y - pj.y;
+        if (dx * dx + dy * dy < minNonLocalClearanceSq) {
+          return false;
+        }
+      }
+    }
+
+    // 3. Check self-intersections within outerLoop and within innerLoop
+    if (this.#loopSelfIntersects(outerLoop) || this.#loopSelfIntersects(innerLoop)) {
+      return false;
+    }
+
+    // 4. Check intersections between outerLoop and innerLoop
+    for (let i = 0; i < n; i++) {
+      const o1 = outerLoop[i];
+      const o2 = outerLoop[(i + 1) % n];
+      for (let j = 0; j < n; j++) {
+        const i1 = innerLoop[j];
+        const i2 = innerLoop[(j + 1) % n];
+        if (getIntersection(o1, o2, i1, i2)) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  #loopSelfIntersects(loop) {
+    const n = loop.length;
+    for (let i = 0; i < n; i++) {
+      const a1 = loop[i];
+      const a2 = loop[(i + 1) % n];
+      for (let j = i + 2; j < n; j++) {
+        // Adjacent segments share an endpoint; skip wrap-around neighbor
+        if (i === 0 && j === n - 1) continue;
+        const b1 = loop[j];
+        const b2 = loop[(j + 1) % n];
+        if (getIntersection(a1, a2, b1, b2)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  #applyTrackGeometry(geom) {
+    this.centerline = geom.centerline;
+    this.outerLoop = geom.outerLoop;
+    this.innerLoop = geom.innerLoop;
+    this.borders = geom.borders;
+    this.centerSegments = geom.centerSegments;
+    this.totalTrackLength = geom.totalTrackLength;
+    this.startPose = geom.startPose;
+  }
+
+  #appendLoopSegmentsTo(target, loop) {
     const n = loop.length;
     for (let i = 0; i < n; i++) {
       const p1 = loop[i];
       const p2 = loop[(i + 1) % n];
-      this.borders.push({
+      target.push({
         p1,
         p2,
         bounds: {
@@ -211,15 +506,25 @@ export class World {
   }
 
   /**
-   * Updates unwrapped forward progress along the loop and returns track metrics:
-   * { progress, centerOffset, trackAngle }.
+   * Updates unwrapped forward progress along the loop, tracks completed full laps
+   * on any track circumference, and returns:
+   * { progress, centerOffset, trackAngle, laps, bestLaps, completedNewLap }.
    */
   updateCarMetrics(car) {
     const { dist, arcPos, angle } = this.projectToTrack(car.x, car.y);
     if (car._lastArcPos === null || car._lastArcPos === undefined) {
       car._lastArcPos = arcPos;
       car._unwrappedProgress = 0;
-      return { progress: 0, centerOffset: dist, trackAngle: angle };
+      car.laps = 0;
+      car.bestLaps = 0;
+      return {
+        progress: 0,
+        centerOffset: dist,
+        trackAngle: angle,
+        laps: 0,
+        bestLaps: 0,
+        completedNewLap: false
+      };
     }
 
     let delta = arcPos - car._lastArcPos;
@@ -230,10 +535,25 @@ export class World {
     car._lastArcPos = arcPos;
     car._unwrappedProgress = (car._unwrappedProgress || 0) + delta;
 
+    const progress = Math.max(0, car._unwrappedProgress);
+    const laps =
+      this.totalTrackLength > 0
+        ? Math.floor(progress / this.totalTrackLength)
+        : 0;
+    const prevBestLaps = car.bestLaps || 0;
+    const completedNewLap = laps > prevBestLaps;
+    car.laps = laps;
+    if (completedNewLap) {
+      car.bestLaps = laps;
+    }
+
     return {
-      progress: Math.max(0, car._unwrappedProgress),
+      progress,
       centerOffset: dist,
-      trackAngle: angle
+      trackAngle: angle,
+      laps,
+      bestLaps: car.bestLaps || 0,
+      completedNewLap
     };
   }
 
@@ -248,7 +568,6 @@ export class World {
   toggleObstacleAt(wx, wy) {
     const clickPt = { x: wx, y: wy };
 
-    // Remove existing obstacle if clicked inside (or very close to center)
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const obs = this.obstacles[i];
       if (
@@ -260,13 +579,11 @@ export class World {
       }
     }
 
-    // Check if the point lies within the drivable track surface
     const proj = this.projectToTrack(wx, wy);
     if (proj.dist > this.trackWidth * 0.46) {
       return { action: 'outside_track' };
     }
 
-    // Keep immediate spawn zone clear so newly spawned generations don't collide at t=0
     if (Math.hypot(wx - this.startPose.x, wy - this.startPose.y) < 75) {
       return { action: 'near_spawn' };
     }
@@ -352,7 +669,6 @@ export class World {
     }
     ctx.stroke();
 
-    // Subtle origin crosshair axes
     ctx.beginPath();
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.13)';
     if (startX <= 0 && endX >= 0) {
@@ -370,14 +686,12 @@ export class World {
   #drawTrack(ctx) {
     ctx.save();
 
-    // Asphalt road surface using even-odd fill between outer and inner loops
     ctx.beginPath();
     this.#traceLoop(ctx, this.outerLoop);
     this.#traceLoop(ctx, this.innerLoop);
     ctx.fillStyle = '#141b26';
     ctx.fill('evenodd');
 
-    // Subtle dashed centerline
     ctx.beginPath();
     this.#traceLoop(ctx, this.centerline);
     ctx.setLineDash([16, 18]);
@@ -386,7 +700,6 @@ export class World {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Crisp outer & inner track boundaries
     ctx.beginPath();
     this.#traceLoop(ctx, this.outerLoop);
     this.#traceLoop(ctx, this.innerLoop);
@@ -415,7 +728,6 @@ export class World {
     ctx.translate(x, y);
     ctx.rotate(-angle);
 
-    // Subtle checkered start/finish bar
     const cols = 10;
     const rows = 2;
     const cellW = usableW / cols;
@@ -436,7 +748,6 @@ export class World {
       }
     }
 
-    // Minimal direction chevron ahead of start line
     ctx.beginPath();
     ctx.moveTo(-10, -24);
     ctx.lineTo(0, -34);
