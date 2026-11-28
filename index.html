@@ -9,6 +9,60 @@
 <body>
   <canvas id="simCanvas" aria-label="2D Autonomous Car Simulation Viewport"></canvas>
 
+  <!-- Compact Top-Left Minimap Overlay -->
+  <section class="minimap-panel" id="minimap-panel" aria-label="World Minimap">
+    <header class="minimap-header">
+      <span class="minimap-title" id="minimapTitle">Track Radar</span>
+    </header>
+    <canvas id="minimap-canvas" width="152" height="152"></canvas>
+  </section>
+
+  <!-- Live Top-Center Race HUD Bar (Visible in Race AI Mode) -->
+  <section class="race-hud-bar" id="raceHudBar" aria-label="Live Race Telemetry" hidden>
+    <div class="race-cell">
+      <span class="race-cell-label">Lap</span>
+      <span class="race-cell-val" id="raceLapText">1 / 2</span>
+    </div>
+    <div class="race-divider"></div>
+    <div class="race-cell">
+      <span class="race-cell-label">Race Time</span>
+      <span class="race-cell-val" id="raceTimerText">00:00.00</span>
+    </div>
+    <div class="race-divider"></div>
+    <div class="race-cell">
+      <span class="race-cell-label">Best Lap</span>
+      <span class="race-cell-val" id="raceBestLapText">&mdash;</span>
+    </div>
+    <div class="race-divider"></div>
+    <div class="race-cell race-gap-cell">
+      <span class="race-cell-label">Position &middot; Gap</span>
+      <span class="race-cell-val pos-lead" id="raceGapText">1st &middot; +0.0m</span>
+    </div>
+  </section>
+
+  <!-- Race Countdown Overlay (3 - 2 - 1 - GO!) -->
+  <div class="race-countdown" id="raceCountdown" aria-live="assertive" hidden>3</div>
+
+  <!-- Race Finish Summary Banner -->
+  <div class="race-finish-banner" id="raceFinishBanner" role="dialog" aria-label="Race Results" hidden>
+    <span class="race-finish-tag" id="raceFinishTag">Checkered Flag</span>
+    <h2 class="race-finish-title" id="raceFinishTitle">You Win!</h2>
+    <p class="race-finish-sub" id="raceFinishSub">Finished +4.2m ahead of AI Rival</p>
+    <div class="race-finish-stats">
+      <div class="finish-stat">
+        <span class="stat-label">Total Time</span>
+        <span class="stat-value" id="raceFinalTime">00:24.10</span>
+      </div>
+      <div class="finish-stat">
+        <span class="stat-label">Best Lap</span>
+        <span class="stat-value accent" id="raceFinalBestLap">00:11.85</span>
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary race-rematch-btn" id="btnRaceRematch">
+      Rematch (R)
+    </button>
+  </div>
+
   <!-- Floating Control & Telemetry HUD (Top-Right) -->
   <aside class="hud-panel" id="hudPanel">
     <header class="hud-header">
@@ -22,7 +76,24 @@
       </div>
     </header>
 
-    <!-- Mode Toggle: AI Evolution vs Manual Override -->
+    <!-- Environment Row: World (Track | City) & Lighting (Day | Night) -->
+    <div class="dual-switcher-row">
+      <div class="segmented-control" role="group" aria-label="World Mode">
+        <button type="button" class="seg-btn active" id="btnWorldTrack">
+          Track
+        </button>
+        <button type="button" class="seg-btn" id="btnWorldCity">
+          City
+        </button>
+      </div>
+
+      <div class="segmented-control" role="group" aria-label="Lighting Theme">
+        <button type="button" class="seg-btn active" id="btnThemeDay">Day</button>
+        <button type="button" class="seg-btn" id="btnThemeNight">Night</button>
+      </div>
+    </div>
+
+    <!-- 3-Way Driving Mode Switcher: AI Evolution | Manual Drive | Race AI -->
     <div class="segmented-control" role="group" aria-label="Driving Mode">
       <button type="button" class="seg-btn active" data-mode="AI" id="btnModeAI">
         AI Evolution
@@ -30,42 +101,51 @@
       <button type="button" class="seg-btn" data-mode="MANUAL" id="btnModeManual">
         Manual Drive
       </button>
+      <button type="button" class="seg-btn" data-mode="RACE" id="btnModeRace">
+        Race AI
+      </button>
     </div>
 
-    <!-- Live & Debug Telemetry -->
+    <!-- Live & Debug Telemetry (3x2 Compact Grid) -->
     <section class="stats-grid" aria-label="Simulation Telemetry">
       <div class="stat-card">
-        <span class="stat-label">Generation</span>
+        <span class="stat-label">Gen</span>
         <span class="stat-value" id="statGeneration">1</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label" id="labelAlive">Alive Cars</span>
-        <span class="stat-value" id="statAlive">50 / 50</span>
+        <span class="stat-label" id="labelAlive">Alive</span>
+        <span class="stat-value" id="statAlive">50/50</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Overtakes</span>
+        <span class="stat-value teal" id="statOvertakes">0</span>
       </div>
       <div class="stat-card">
         <span class="stat-label">Gen Best</span>
         <span class="stat-value" id="statGenBest">0.0 m</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">All-Time Best</span>
+        <span class="stat-label">All-Time</span>
         <span class="stat-value accent" id="statAllTimeBest">0.0 m</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Best Laps</span>
+        <span class="stat-value" id="statBestLaps">0</span>
       </div>
     </section>
 
-    <!-- Procedural Track Generator & Mastery Auto-Rotate Controls -->
-    <section class="track-section" aria-label="Track Generator Controls">
+    <!-- World, Procedural Track, Traffic Lights & NPC Traffic Controls -->
+    <section class="track-section" aria-label="Track and Traffic Controls">
       <div class="track-meta-row">
         <span class="track-seed-readout" id="statTrackSeed">Track: Default</span>
-        <span class="track-laps-readout" id="statBestLaps">Best Laps: 0</span>
-      </div>
-
-      <div class="track-btn-row">
-        <button type="button" class="btn btn-secondary track-new-btn" id="btnNewTrack">
-          New Track
-        </button>
-        <button type="button" class="btn btn-ghost track-default-btn" id="btnDefaultTrack">
-          Default
-        </button>
+        <div class="track-btn-inline" id="trackGenButtons">
+          <button type="button" class="btn btn-secondary btn-xs" id="btnNewTrack">
+            New Track
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnDefaultTrack">
+            Default
+          </button>
+        </div>
       </div>
 
       <label class="toggle-row" for="chkAutoRotate" id="rowAutoRotate">
@@ -73,9 +153,38 @@
         <input type="checkbox" id="chkAutoRotate" />
         <span class="toggle-switch"></span>
       </label>
+
+      <div class="traffic-divider" id="trafficDivider"></div>
+
+      <label class="toggle-row" for="chkTrafficLights" id="rowTrafficLights" hidden>
+        <span>Traffic Lights</span>
+        <input type="checkbox" id="chkTrafficLights" checked />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <label class="toggle-row" for="chkTraffic">
+        <span>NPC Traffic</span>
+        <input type="checkbox" id="chkTraffic" checked />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <div class="control-group" id="trafficCountGroup">
+        <div class="control-label-row">
+          <label for="sliderTrafficCount">Traffic Count</label>
+          <span class="control-readout" id="valTrafficCount">6</span>
+        </div>
+        <input
+          type="range"
+          id="sliderTrafficCount"
+          min="2"
+          max="12"
+          step="1"
+          value="6"
+        />
+      </div>
     </section>
 
-    <!-- Evolution Parameters -->
+    <!-- AI Evolution Parameters (Shown in AI Evolution Mode) -->
     <section class="controls-section" id="aiParamsSection">
       <div class="control-group">
         <div class="control-label-row">
@@ -105,6 +214,20 @@
           step="5"
           value="50"
         />
+      </div>
+    </section>
+
+    <!-- Race Target Laps Selector (Shown in Race AI Mode) -->
+    <section class="controls-section" id="raceParamsSection" hidden>
+      <div class="control-group">
+        <div class="control-label-row">
+          <span>Target Race Laps</span>
+        </div>
+        <div class="segmented-control compact" role="group" aria-label="Target Race Laps">
+          <button type="button" class="seg-btn" data-racelaps="1">1 Lap</button>
+          <button type="button" class="seg-btn active" data-racelaps="2">2 Laps</button>
+          <button type="button" class="seg-btn" data-racelaps="3">3 Laps</button>
+        </div>
       </div>
     </section>
 
@@ -162,7 +285,7 @@
   <!-- Real-Time Neural Network Visualizer Overlay (Bottom-Right) -->
   <section class="brain-panel" id="brain-panel" aria-label="Live Neural Network Visualizer">
     <header class="brain-panel-header">
-      <span class="brain-panel-title">Live Brain &middot; [10, 8, 2]</span>
+      <span class="brain-panel-title" id="brainPanelTitle">Live Brain &middot; [10, 8, 2]</span>
       <span class="brain-legend">
         <span class="legend-pos">+w</span>
         <span class="legend-neg">&minus;w</span>
@@ -178,7 +301,7 @@
 
   <!-- Minimal Viewport Hint -->
   <div class="viewport-hint" id="viewportHint">
-    Click track to add/remove obstacle &bull; Scroll to zoom
+    Click road to add/remove obstacle &bull; Scroll to zoom
   </div>
 
   <script type="module" src="./js/main.js"></script>

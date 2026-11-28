@@ -1,5 +1,7 @@
 import { World } from './world.js';
+import { CityWorld } from './city.js';
 import { Car, BRAIN_TOPOLOGY } from './car.js';
+import { TrafficManager } from './traffic.js';
 import { NeuralNetwork } from './network.js';
 import { Visualizer } from './visualizer.js';
 import { lerp, clamp } from './utils.js';
@@ -10,35 +12,75 @@ const PIXELS_PER_METER = 10;
 const PLATEAU_GEN_THRESHOLD = 5;
 const BOOST_SIGMA_MULTIPLIER = 1.8;
 const MASTERY_ROTATE_LAPS = 1;
+const MINIMAP_SIZE = 152;
+const COUNTDOWN_TICKS = 180; // 3.0s (60Hz)
+const GO_BANNER_TICKS = 45;
+const RESPAWN_PENALTY_TICKS = 90; // 1.5s crash respawn penalty in Race AI
 
-// Parent selection weights for top 4 performers (heavily favoring #1 and #2)
 const TOP4_WEIGHTS = [0.42, 0.3, 0.17, 0.11];
 
 // DOM Elements
 const canvas = document.getElementById('simCanvas');
 const ctx = canvas.getContext('2d');
 
+const minimapTitle = document.getElementById('minimapTitle');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const minimapCtx = minimapCanvas.getContext('2d');
+
+// Race Mode HUD Elements
+const raceHudBar = document.getElementById('raceHudBar');
+const raceLapText = document.getElementById('raceLapText');
+const raceTimerText = document.getElementById('raceTimerText');
+const raceBestLapText = document.getElementById('raceBestLapText');
+const raceGapText = document.getElementById('raceGapText');
+const raceCountdown = document.getElementById('raceCountdown');
+const raceFinishBanner = document.getElementById('raceFinishBanner');
+const raceFinishTag = document.getElementById('raceFinishTag');
+const raceFinishTitle = document.getElementById('raceFinishTitle');
+const raceFinishSub = document.getElementById('raceFinishSub');
+const raceFinalTime = document.getElementById('raceFinalTime');
+const raceFinalBestLap = document.getElementById('raceFinalBestLap');
+const btnRaceRematch = document.getElementById('btnRaceRematch');
+
 const hudPanel = document.getElementById('hudPanel');
 const modeDot = document.getElementById('modeDot');
 const boostMutationBadge = document.getElementById('boostMutationBadge');
 const brainStatusBadge = document.getElementById('brainStatusBadge');
+
+const btnWorldTrack = document.getElementById('btnWorldTrack');
+const btnWorldCity = document.getElementById('btnWorldCity');
+const btnThemeDay = document.getElementById('btnThemeDay');
+const btnThemeNight = document.getElementById('btnThemeNight');
 const btnModeAI = document.getElementById('btnModeAI');
 const btnModeManual = document.getElementById('btnModeManual');
+const btnModeRace = document.getElementById('btnModeRace');
+
 const statGeneration = document.getElementById('statGeneration');
 const labelAlive = document.getElementById('labelAlive');
 const statAlive = document.getElementById('statAlive');
+const statOvertakes = document.getElementById('statOvertakes');
 const statGenBest = document.getElementById('statGenBest');
 const statAllTimeBest = document.getElementById('statAllTimeBest');
-
-// Track Generator DOM Elements
-const statTrackSeed = document.getElementById('statTrackSeed');
 const statBestLaps = document.getElementById('statBestLaps');
+
+// Track & Traffic DOM Elements
+const statTrackSeed = document.getElementById('statTrackSeed');
+const trackGenButtons = document.getElementById('trackGenButtons');
 const btnNewTrack = document.getElementById('btnNewTrack');
 const btnDefaultTrack = document.getElementById('btnDefaultTrack');
 const rowAutoRotate = document.getElementById('rowAutoRotate');
 const chkAutoRotate = document.getElementById('chkAutoRotate');
+const trafficDivider = document.getElementById('trafficDivider');
+const rowTrafficLights = document.getElementById('rowTrafficLights');
+const chkTrafficLights = document.getElementById('chkTrafficLights');
+const chkTraffic = document.getElementById('chkTraffic');
+const trafficCountGroup = document.getElementById('trafficCountGroup');
+const sliderTrafficCount = document.getElementById('sliderTrafficCount');
+const valTrafficCount = document.getElementById('valTrafficCount');
 
 const aiParamsSection = document.getElementById('aiParamsSection');
+const raceParamsSection = document.getElementById('raceParamsSection');
+const raceLapButtons = document.querySelectorAll('[data-racelaps]');
 const sliderMutation = document.getElementById('sliderMutation');
 const valMutation = document.getElementById('valMutation');
 const sliderPopulation = document.getElementById('sliderPopulation');
@@ -57,20 +99,68 @@ const viewportHint = document.getElementById('viewportHint');
 
 // Brain Visualizer DOM Elements
 const brainPanel = document.getElementById('brain-panel');
+const brainPanelTitle = document.getElementById('brainPanelTitle');
 const brainCanvas = document.getElementById('brain-canvas');
 const brainManualBadge = document.getElementById('brainManualBadge');
 const brainVisualizer = new Visualizer(brainCanvas, 320, 216);
-const fallbackPreviewBrain = new NeuralNetwork(BRAIN_TOPOLOGY);
 
-// Simulation State
-const world = new World();
+/**
+ * Builds a competent pre-tuned baseline [10, 8, 2] rival brain used when the user
+ * enters Race AI before saving or training an evolved brain.
+ */
+function createDefaultTrainedRivalBrain() {
+  const net = new NeuralNetwork(BRAIN_TOPOLOGY);
+  const preset = {
+    b0: [0.079, -0.578, -0.462, -0.181, -0.201, -0.566, 0.135, 0.067],
+    w0: [
+      [0.892, 0.558, 0.463, 0.611, 0.553, 0.055, -0.64, -0.455],
+      [-0.762, -0.239, 0.504, 0.444, 1.013, -0.539, -0.235, -0.716],
+      [0.209, -0.716, 0.29, -0.071, 0.434, 0.59, 0.681, -0.207],
+      [-0.619, -0.173, -1.206, 0.42, 0.775, 0.369, -0.389, 0.191],
+      [0.439, 0.249, 0.421, 0.099, 0.273, 0.523, 0.847, -0.209],
+      [-0.68, -0.58, -0.624, -0.898, -0.164, 0.582, -0.27, 0.103],
+      [-1.184, 0.063, -0.627, -0.751, -0.373, -0.205, -0.371, -0.233],
+      [-0.031, -0.425, -0.007, 0.453, 0.078, -0.801, -0.993, -0.347],
+      [1.068, 1.317, -0.768, -0.051, -0.48, -0.222, 0.598, -0.3],
+      [-1.361, -0.463, 0.195, 0.128, -0.038, 0.286, 0.152, 0.457]
+    ],
+    b1: [0.037, 0.51],
+    w1: [
+      [-0.992, 0.512],
+      [1.192, -0.138],
+      [0.227, -0.007],
+      [-1.121, 0.96],
+      [-0.481, -0.195],
+      [0.4, -0.768],
+      [-0.977, -0.264],
+      [0.095, -0.718]
+    ]
+  };
+
+  net.levels[0].biases = [...preset.b0];
+  net.levels[0].weights = preset.w0.map((r) => [...r]);
+  net.levels[1].biases = [...preset.b1];
+  net.levels[1].weights = preset.w1.map((r) => [...r]);
+  return net;
+}
+
+const fallbackPreviewBrain = createDefaultTrainedRivalBrain();
+
+// Worlds & Traffic Manager
+const trackWorld = new World();
+const cityWorld = new CityWorld();
+let activeWorld = trackWorld;
+
+const trafficManager = new TrafficManager(4.4);
 
 const state = {
-  mode: 'AI', // 'AI' | 'MANUAL'
+  worldMode: 'TRACK', // 'TRACK' | 'CITY'
+  mode: 'AI', // 'AI' | 'MANUAL' | 'RACE'
   generation: 1,
   populationSize: 50,
-  mutationRate: 0.15, // Base slider reference (0.15 => 1.0x sigma scale)
+  mutationRate: 0.15,
   simSpeed: 1,
+  isNight: false,
   showSensors: true,
   showBrain: true,
   autoRotateTrack: false,
@@ -84,19 +174,41 @@ const state = {
   allTimeBestDistance: 0,
   championEntry: null, // { brain, fitness, bestDistance }
   runnerUpEntry: null,
-  toastTimer: null
+  toastTimer: null,
+  race: {
+    targetLaps: 2,
+    phase: 'COUNTDOWN', // 'COUNTDOWN' | 'RACING' | 'FINISHED'
+    countdownTicks: COUNTDOWN_TICKS,
+    goFlashTicks: 0,
+    raceTicks: 0,
+    lapStartTick: 0,
+    bestLapTicks: null,
+    playerCar: null,
+    rivalCar: null,
+    rivalSourceLabel: 'Default Rival'
+  }
 };
 
+const spawn = activeWorld.getSpawnPoint();
 const camera = {
-  x: world.startPose.x,
-  y: world.startPose.y,
+  x: spawn.x,
+  y: spawn.y,
   zoom: 0.78,
   targetZoom: 0.78,
   viewportWidth: window.innerWidth,
   viewportHeight: window.innerHeight
 };
 
-// Resize high-DPI canvases cleanly
+function formatRaceTicks(ticks) {
+  const totalSec = Math.max(0, ticks) / 60;
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const centis = Math.floor((totalSec - Math.floor(totalSec)) * 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(
+    centis
+  ).padStart(2, '0')}`;
+}
+
 function resizeCanvas() {
   const dpr = window.devicePixelRatio || 1;
   camera.viewportWidth = window.innerWidth;
@@ -104,22 +216,35 @@ function resizeCanvas() {
   canvas.width = Math.floor(camera.viewportWidth * dpr);
   canvas.height = Math.floor(camera.viewportHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  minimapCanvas.width = Math.round(MINIMAP_SIZE * dpr);
+  minimapCanvas.height = Math.round(MINIMAP_SIZE * dpr);
+  minimapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
   brainVisualizer.syncSize(320, 216);
 }
 
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-function showToast(message) {
+function showToast(message, { danger = false } = {}) {
   hudToast.textContent = message;
+  hudToast.classList.toggle('danger', danger);
   hudToast.classList.add('active');
   if (state.toastTimer) clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => {
     hudToast.classList.remove('active');
-  }, 2400);
+    hudToast.classList.remove('danger');
+  }, 2200);
 }
 
-// LocalStorage Brain Helpers (clears outdated v1/v2 brains so old throttle weights don't stall)
+function setSimSpeed(speed) {
+  state.simSpeed = speed;
+  speedButtons.forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.speed) === speed);
+  });
+}
+
 function loadSavedBrain() {
   try {
     for (let i = 0; i < LEGACY_KEYS.length; i++) {
@@ -138,9 +263,35 @@ function loadSavedBrain() {
   return null;
 }
 
+function selectRivalBrain() {
+  const saved = loadSavedBrain();
+  if (saved) {
+    return { brain: saved, label: 'Saved Brain', isFallback: false };
+  }
+  if (
+    state.championEntry &&
+    state.championEntry.brain &&
+    state.championEntry.bestDistance >= 1500
+  ) {
+    return {
+      brain: NeuralNetwork.clone(state.championEntry.brain),
+      label: 'Best Evolved Brain',
+      isFallback: false
+    };
+  }
+  return {
+    brain: createDefaultTrainedRivalBrain(),
+    label: 'Default AI Rival',
+    isFallback: true
+  };
+}
+
 function updateStatusBadges() {
   const hasSaved = Boolean(localStorage.getItem(STORAGE_KEY));
-  if (hasSaved) {
+  if (state.mode === 'RACE') {
+    brainStatusBadge.textContent = state.race.rivalSourceLabel;
+    brainStatusBadge.classList.toggle('saved', hasSaved);
+  } else if (hasSaved) {
     brainStatusBadge.textContent = 'Saved Brain';
     brainStatusBadge.classList.add('saved');
   } else {
@@ -157,11 +308,10 @@ function disposeCars() {
     state.cars[i].dispose();
   }
   state.cars = [];
+  state.race.playerCar = null;
+  state.race.rivalCar = null;
 }
 
-/**
- * Resets per-track records and plateau counters while preserving evolved brains.
- */
 function resetPerTrackMetrics() {
   state.genBestDistance = 0;
   state.allTimeBestDistance = 0;
@@ -181,41 +331,188 @@ function resetPerTrackMetrics() {
 }
 
 /**
- * Switches to a new procedural track (or restores Default) while preserving
- * the exact current neural network population and generation count.
+ * Synchronizes HUD visibility for Track vs City and AI vs Manual vs Race AI modes.
  */
-function changeTrack({ useDefault = false, seed = null, preserveExactPopulation = true } = {}) {
+function syncModeControlsUI() {
+  const isCity = state.worldMode === 'CITY';
+  const isAI = state.mode === 'AI';
+  const isManual = state.mode === 'MANUAL';
+  const isRace = state.mode === 'RACE';
+
+  btnWorldTrack.classList.toggle('active', !isCity);
+  btnWorldCity.classList.toggle('active', isCity);
+  btnModeAI.classList.toggle('active', isAI);
+  btnModeManual.classList.toggle('active', isManual);
+  btnModeRace.classList.toggle('active', isRace);
+
+  modeDot.classList.toggle('manual', isManual);
+  modeDot.classList.toggle('race', isRace);
+
+  minimapTitle.textContent = isCity ? 'City Radar' : 'Track Radar';
+  brainPanelTitle.innerHTML = isRace
+    ? 'Rival Brain &middot; [10, 8, 2]'
+    : 'Live Brain &middot; [10, 8, 2]';
+
+  trackGenButtons.hidden = isCity;
+  rowAutoRotate.hidden = isCity || !isAI;
+  rowTrafficLights.hidden = !isCity;
+  trafficDivider.hidden = false;
+
+  aiParamsSection.hidden = !isAI;
+  raceParamsSection.hidden = !isRace;
+  brainActionsRow.hidden = !isAI;
+
+  raceHudBar.hidden = !isRace;
+  if (!isRace) {
+    raceCountdown.hidden = true;
+    raceFinishBanner.hidden = true;
+  }
+
+  labelAlive.textContent = isAI ? 'Alive' : isRace ? 'Rank' : 'Status';
+  btnNextGen.textContent = isAI
+    ? 'Next Generation'
+    : isRace
+      ? 'Restart Race (R)'
+      : 'Reset Car (R)';
+
+  brainPanel.classList.toggle('manual-mode', isManual);
+  brainManualBadge.hidden = !isManual;
+
+  if (isRace) {
+    viewportHint.innerHTML =
+      'Race vs AI: WASD / Arrows &bull; R to restart race &bull; Scroll to zoom';
+  } else if (isManual) {
+    viewportHint.innerHTML = isCity
+      ? 'Free-Roam City: WASD / Arrows &bull; R to reset &bull; Scroll to zoom'
+      : 'WASD / Arrows to drive &bull; R to reset &bull; Click road for obstacles';
+  } else {
+    viewportHint.innerHTML =
+      'Click road to add/remove obstacle &bull; Scroll to zoom';
+  }
+}
+
+/**
+ * Starts or restarts a head-to-head Human vs AI Rival race on `activeWorld`.
+ */
+function startRace({ announceFallback = false } = {}) {
+  disposeCars();
+  // Keep City circuit route barriers active during Race AI so both cars race the same route
+  activeWorld.setRouteRestrictions(true);
+  activeWorld.resetSignals();
+  trafficManager.reset(activeWorld);
+
+  const activeTraffic = trafficManager.activeCars;
+  const activeStopLines = activeWorld.getActiveStopLines();
+  const { x, y, angle } = activeWorld.getSpawnPoint();
+
+  // Left-hand unit normal for side-by-side grid slots (+/- 21px from centerline)
+  const lx = -Math.cos(angle);
+  const ly = Math.sin(angle);
+  const gridOffset = 21;
+
+  const playerCar = new Car(
+    x + lx * gridOffset,
+    y + ly * gridOffset,
+    26,
+    46,
+    'MANUAL',
+    angle
+  );
+  playerCar.isPlayerRacer = true;
+
+  const rivalCar = new Car(
+    x - lx * gridOffset,
+    y - ly * gridOffset,
+    26,
+    46,
+    'AI',
+    angle
+  );
+  rivalCar.isRival = true;
+
+  const rivalInfo = selectRivalBrain();
+  rivalCar.brain = rivalInfo.brain;
+
+  // Prime initial metrics & sensor rays on starting grid
+  activeWorld.updateCarMetrics(playerCar);
+  activeWorld.updateCarMetrics(rivalCar);
+  playerCar.sensor.update(
+    activeWorld.borders,
+    activeWorld.obstacles,
+    activeTraffic,
+    activeStopLines
+  );
+  rivalCar.sensor.update(
+    activeWorld.borders,
+    activeWorld.obstacles,
+    activeTraffic,
+    activeStopLines
+  );
+
+  // Run one initial forward pass so Rival Brain visualizer displays live starting weights/inputs
+  const initInputs = [...rivalCar.sensor.values, 0];
+  NeuralNetwork.feedForward(initInputs, rivalCar.brain);
+
+  state.cars = [rivalCar, playerCar];
+  state.leaderCar = playerCar;
+
+  state.race.playerCar = playerCar;
+  state.race.rivalCar = rivalCar;
+  state.race.rivalSourceLabel = rivalInfo.label;
+  state.race.phase = 'COUNTDOWN';
+  state.race.countdownTicks = COUNTDOWN_TICKS;
+  state.race.goFlashTicks = 0;
+  state.race.raceTicks = 0;
+  state.race.lapStartTick = 0;
+  state.race.bestLapTicks = null;
+
+  raceFinishBanner.hidden = true;
+  raceCountdown.hidden = false;
+  raceCountdown.classList.remove('go');
+  raceCountdown.textContent = '3';
+
+  camera.x = playerCar.x;
+  camera.y = playerCar.y;
+
+  updateStatusBadges();
+  syncHUD();
+
+  if (announceFallback && rivalInfo.isFallback) {
+    showToast('No saved brain — racing default trained AI');
+  }
+}
+
+function restartCurrentPopulationOnWorld({ resetRecords = false } = {}) {
+  if (state.mode === 'RACE') {
+    if (resetRecords) resetPerTrackMetrics();
+    startRace();
+    return;
+  }
+
   const existingBrains =
-    preserveExactPopulation && state.mode === 'AI' && state.cars.length > 0
+    state.mode === 'AI' && state.cars.length > 0
       ? state.cars.map((c) => ({
           brain: NeuralNetwork.clone(c.brain),
           isElite: Boolean(c.isElite)
         }))
       : null;
 
-  if (state.mode === 'AI' && state.cars.length > 0) {
-    const topCar = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
-    if (topCar && (!state.championEntry || topCar.fitness > state.championEntry.fitness)) {
-      state.championEntry = {
-        brain: NeuralNetwork.clone(topCar.brain),
-        fitness: topCar.fitness,
-        bestDistance: topCar.bestDistance
-      };
-    }
-  }
-
-  world.clearObstacles();
-  if (useDefault) {
-    world.loadDefaultTrack();
+  if (resetRecords) {
+    resetPerTrackMetrics();
   } else {
-    world.generateTrack(seed);
+    state.genBestDistance = 0;
+    state.improvedRecordThisGen = false;
   }
 
-  resetPerTrackMetrics();
+  activeWorld.setRouteRestrictions(state.mode !== 'MANUAL');
+  activeWorld.resetSignals();
+  trafficManager.reset(activeWorld);
+  const activeTraffic = trafficManager.activeCars;
+  const activeStopLines = activeWorld.getActiveStopLines();
 
   if (existingBrains && existingBrains.length > 0) {
     disposeCars();
-    const { x, y, angle } = world.startPose;
+    const { x, y, angle } = activeWorld.getSpawnPoint();
     const count = state.populationSize;
 
     for (let i = 0; i < count; i++) {
@@ -227,7 +524,12 @@ function changeTrack({ useDefault = false, seed = null, preserveExactPopulation 
         car.brain = NeuralNetwork.clone(state.championEntry.brain);
         NeuralNetwork.mutate(car.brain, 0.1);
       }
-      car.sensor.update(world.borders, world.obstacles);
+      car.sensor.update(
+        activeWorld.borders,
+        activeWorld.obstacles,
+        activeTraffic,
+        activeStopLines
+      );
       state.cars.push(car);
     }
     state.leaderCar = state.cars[0];
@@ -236,14 +538,66 @@ function changeTrack({ useDefault = false, seed = null, preserveExactPopulation 
   } else {
     spawnSimulation();
   }
-
-  camera.x = world.startPose.x;
-  camera.y = world.startPose.y;
 }
 
-/**
- * Picks a single parent from the top 4 performers (weighted toward #1 and #2).
- */
+function snapshotTopBrainIfAI() {
+  if (state.mode === 'AI' && state.cars.length > 0) {
+    const topCar = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
+    if (
+      topCar &&
+      topCar.bestDistance >= 1500 &&
+      (!state.championEntry || topCar.fitness > state.championEntry.fitness)
+    ) {
+      state.championEntry = {
+        brain: NeuralNetwork.clone(topCar.brain),
+        fitness: topCar.fitness,
+        bestDistance: topCar.bestDistance
+      };
+    }
+  }
+}
+
+function setWorldMode(nextWorldMode) {
+  if (state.worldMode === nextWorldMode) return;
+  snapshotTopBrainIfAI();
+
+  state.worldMode = nextWorldMode;
+  activeWorld = nextWorldMode === 'CITY' ? cityWorld : trackWorld;
+  activeWorld.clearObstacles();
+  activeWorld.setRouteRestrictions(state.mode !== 'MANUAL');
+
+  syncModeControlsUI();
+  restartCurrentPopulationOnWorld({ resetRecords: true });
+
+  const pt = activeWorld.getSpawnPoint();
+  camera.x = pt.x;
+  camera.y = pt.y;
+  camera.targetZoom = nextWorldMode === 'CITY' ? 0.72 : 0.78;
+
+  showToast(
+    nextWorldMode === 'CITY'
+      ? 'Switched to City Map — brains preserved'
+      : 'Switched to Track Mode — brains preserved'
+  );
+}
+
+function changeTrack({ useDefault = false, seed = null } = {}) {
+  if (state.worldMode !== 'TRACK') return;
+  snapshotTopBrainIfAI();
+
+  trackWorld.clearObstacles();
+  if (useDefault) {
+    trackWorld.loadDefaultTrack();
+  } else {
+    trackWorld.generateTrack(seed);
+  }
+
+  restartCurrentPopulationOnWorld({ resetRecords: true });
+  const pt = trackWorld.getSpawnPoint();
+  camera.x = pt.x;
+  camera.y = pt.y;
+}
+
 function pickTop4Parent(parentPool) {
   let sum = 0;
   const limit = Math.min(4, parentPool.length);
@@ -261,26 +615,31 @@ function pickTop4Parent(parentPool) {
   return parentPool[0].brain;
 }
 
-/**
- * Spawns an AI population via pure asexual cloning + Gaussian mutation (no crossover):
- * - Top 2 exact elites (0% mutation)
- * - 50% low-noise fine-tuners around top 4 parents (sigma 0.05-0.12)
- * - 35% medium-noise explorers around top 4 parents (sigma 0.20-0.35)
- * - 13% fresh random networks
- *
- * When Adaptive Plateau Escape is active (`boostMultiplier > 1`), mutation sigma scales
- * by 1.8x and shifts extra share into explorers until a new track record is set.
- */
 function spawnSimulation(parentPool = null) {
+  if (state.mode === 'RACE') {
+    startRace();
+    return;
+  }
+
   disposeCars();
   state.genBestDistance = 0;
   state.improvedRecordThisGen = false;
 
-  const { x, y, angle } = world.startPose;
+  activeWorld.setRouteRestrictions(state.mode !== 'MANUAL');
+  activeWorld.resetSignals();
+  trafficManager.reset(activeWorld);
+  const activeTraffic = trafficManager.activeCars;
+  const activeStopLines = activeWorld.getActiveStopLines();
+  const { x, y, angle } = activeWorld.getSpawnPoint();
 
   if (state.mode === 'MANUAL') {
     const manualCar = new Car(x, y, 26, 46, 'MANUAL', angle);
-    manualCar.sensor.update(world.borders, world.obstacles);
+    manualCar.sensor.update(
+      activeWorld.borders,
+      activeWorld.obstacles,
+      activeTraffic,
+      activeStopLines
+    );
     state.cars = [manualCar];
     state.leaderCar = manualCar;
     updateStatusBadges();
@@ -305,8 +664,6 @@ function spawnSimulation(parentPool = null) {
   const sigmaBoost = sliderScale * state.boostMultiplier;
   const isBoosted = state.boostMultiplier > 1.05;
 
-  // Normal: 2 elites, 50% fine, 35% explorer, ~13% random
-  // Boosted plateau escape: 2 elites, 26% fine, 54% explorer, ~16% random
   const eliteCount = pool && pool.length > 0 ? Math.min(2, N) : 0;
   const randomRatio = isBoosted ? 0.16 : 0.13;
   const fineRatio = isBoosted ? 0.26 : 0.5;
@@ -327,28 +684,28 @@ function spawnSimulation(parentPool = null) {
 
     if (pool && pool.length > 0) {
       if (i < eliteCount) {
-        // Top 2 exact untouched elites (0% mutation)
         const srcEntry = pool[Math.min(i, pool.length - 1)];
         car.brain = NeuralNetwork.clone(srcEntry.brain);
         car.isElite = true;
       } else if (i < eliteCount + fineCount) {
-        // Low-noise fine-tuners around top 4 parents (sigma 0.05 - 0.12)
         const parent = pickTop4Parent(pool);
         car.brain = NeuralNetwork.clone(parent);
         const sigma = lerp(0.05, 0.12, Math.random()) * sigmaBoost;
         NeuralNetwork.mutate(car.brain, sigma);
       } else if (i < eliteCount + fineCount + explorerCount) {
-        // Medium-noise explorers around top 4 parents (sigma 0.20 - 0.35)
         const parent = pickTop4Parent(pool);
         car.brain = NeuralNetwork.clone(parent);
         const sigma = lerp(0.2, 0.35, Math.random()) * sigmaBoost;
         NeuralNetwork.mutate(car.brain, sigma);
-      } else {
-        // Fresh random networks (initialized in Car constructor)
       }
     }
 
-    car.sensor.update(world.borders, world.obstacles);
+    car.sensor.update(
+      activeWorld.borders,
+      activeWorld.obstacles,
+      activeTraffic,
+      activeStopLines
+    );
     state.cars.push(car);
   }
 
@@ -357,17 +714,21 @@ function spawnSimulation(parentPool = null) {
   syncHUD();
 }
 
-// Breed Next AI Generation via Top-4 Pure Cloning + Adaptive Plateau Escape
 function advanceGeneration({ rotateReason = null } = {}) {
-  if (state.mode !== 'AI') {
+  if (state.mode === 'RACE') {
+    startRace();
+    showToast('Race restarted!');
+    return;
+  }
+
+  if (state.mode === 'MANUAL') {
     spawnSimulation();
-    showToast('Car reset to start line');
+    showToast('Car and traffic reset to start');
     return;
   }
 
   const ranked = [...state.cars].sort((a, b) => b.fitness - a.fitness);
 
-  // Select top 4 performers
   const parentPool = ranked
     .slice(0, Math.min(4, ranked.length))
     .map((c) => ({
@@ -376,7 +737,6 @@ function advanceGeneration({ rotateReason = null } = {}) {
       bestDistance: c.bestDistance
     }));
 
-  // Guarantee all-time track champion stays in elite slot #0
   if (parentPool.length > 0) {
     if (
       !state.championEntry ||
@@ -411,8 +771,6 @@ function advanceGeneration({ rotateReason = null } = {}) {
     }
   }
 
-  // Adaptive Mutation (Automatic Plateau Escape):
-  // Boost sigma 1.8x after 5 stagnant generations; decay smoothly once a new record is set
   if (state.improvedRecordThisGen) {
     state.stagnantGenerations = 0;
     if (state.boostMultiplier > 1.0) {
@@ -432,81 +790,274 @@ function advanceGeneration({ rotateReason = null } = {}) {
 
   state.generation += 1;
 
-  // Mastery-Based Track Rotation: rotate ONLY when 1 full lap is completed (never on a fixed timer)
-  if (rotateReason === 'lap_mastered') {
-    world.clearObstacles();
-    const newSeed = world.generateTrack();
+  if (rotateReason === 'lap_mastered' && state.worldMode === 'TRACK') {
+    trackWorld.clearObstacles();
+    const newSeed = trackWorld.generateTrack();
     resetPerTrackMetrics();
-    camera.x = world.startPose.x;
-    camera.y = world.startPose.y;
+    const pt = trackWorld.getSpawnPoint();
+    camera.x = pt.x;
+    camera.y = pt.y;
     showToast(`Lap mastered! Transferring brains → Track #${newSeed}`);
   }
 
   spawnSimulation(parentPool);
 }
 
-// Switch between AI Evolution Mode and Manual Override Mode
+// Switch between AI Evolution, Manual Drive, and Race AI
 function setMode(nextMode) {
   if (state.mode === nextMode) return;
+  snapshotTopBrainIfAI();
+
   state.mode = nextMode;
 
-  const isManual = nextMode === 'MANUAL';
-  btnModeAI.classList.toggle('active', !isManual);
-  btnModeManual.classList.toggle('active', isManual);
-  modeDot.classList.toggle('manual', isManual);
+  // Default human driving modes to 1x real-time simulation speed
+  if (nextMode === 'MANUAL' || nextMode === 'RACE') {
+    setSimSpeed(1);
+  }
 
-  aiParamsSection.hidden = isManual;
-  brainActionsRow.hidden = isManual;
-  rowAutoRotate.hidden = isManual;
-  labelAlive.textContent = isManual ? 'Status' : 'Alive Cars';
-  btnNextGen.textContent = isManual ? 'Reset Car (R)' : 'Next Generation';
+  activeWorld.setRouteRestrictions(nextMode !== 'MANUAL');
+  syncModeControlsUI();
 
-  brainPanel.classList.toggle('manual-mode', isManual);
-  brainManualBadge.hidden = !isManual;
-
-  viewportHint.innerHTML = isManual
-    ? 'WASD / Arrows to drive &bull; R to reset &bull; Click track for obstacles'
-    : 'Click track to add/remove obstacle &bull; Scroll to zoom';
-
-  spawnSimulation();
-  camera.x = world.startPose.x;
-  camera.y = world.startPose.y;
+  if (nextMode === 'RACE') {
+    startRace({ announceFallback: true });
+  } else {
+    spawnSimulation();
+    const pt = activeWorld.getSpawnPoint();
+    camera.x = pt.x;
+    camera.y = pt.y;
+    if (state.worldMode === 'CITY' && nextMode === 'MANUAL') {
+      showToast('Manual Free-Roam unlocked across all city streets');
+    }
+  }
 }
 
-// Update HUD readouts
 function syncHUD() {
   statGeneration.textContent = state.mode === 'AI' ? String(state.generation) : '—';
-  statTrackSeed.textContent = world.isDefaultTrack
-    ? 'Track: Default'
-    : world.trackName;
-  statBestLaps.textContent = `Best Laps: ${state.bestLapsOnTrack}`;
 
-  if (state.mode === 'MANUAL') {
+  if (state.worldMode === 'CITY') {
+    statTrackSeed.textContent =
+      state.mode === 'MANUAL' ? 'City: Free-Roam' : 'City: Circuit (5×5)';
+  } else {
+    statTrackSeed.textContent = trackWorld.isDefaultTrack
+      ? 'Track: Default'
+      : trackWorld.trackName;
+  }
+
+  if (state.mode === 'RACE') {
+    const pCar = state.race.playerCar;
+    const rCar = state.race.rivalCar;
+    const pDist = pCar ? pCar.distance : 0;
+    const rDist = rCar ? rCar.distance : 0;
+    const gapM = (pDist - rDist) / PIXELS_PER_METER;
+    const playerAhead = gapM >= -0.04;
+
+    statAlive.textContent = playerAhead ? '1st / 2' : '2nd / 2';
+    statOvertakes.textContent = pCar ? String(pCar.overtakes) : '0';
+    statGenBest.textContent = `${((pCar ? pCar.bestDistance : 0) / PIXELS_PER_METER).toFixed(
+      1
+    )} m`;
+    statAllTimeBest.textContent = `${(state.allTimeBestDistance / PIXELS_PER_METER).toFixed(
+      1
+    )} m`;
+    statBestLaps.textContent = pCar ? String(pCar.bestLaps) : '0';
+
+    // Sync top-center live Race HUD Bar
+    const currentLap = Math.min(
+      state.race.targetLaps,
+      (pCar ? pCar.bestLaps : 0) + 1
+    );
+    raceLapText.textContent = `${currentLap} / ${state.race.targetLaps}`;
+    raceTimerText.textContent = formatRaceTicks(state.race.raceTicks);
+    raceBestLapText.textContent =
+      state.race.bestLapTicks !== null
+        ? formatRaceTicks(state.race.bestLapTicks)
+        : '—';
+
+    const absGap = Math.abs(gapM).toFixed(1);
+    if (playerAhead) {
+      raceGapText.textContent = `1st · +${absGap}m`;
+      raceGapText.classList.add('pos-lead');
+      raceGapText.classList.remove('pos-behind');
+    } else {
+      raceGapText.textContent = `2nd · -${absGap}m`;
+      raceGapText.classList.add('pos-behind');
+      raceGapText.classList.remove('pos-lead');
+    }
+  } else if (state.mode === 'MANUAL') {
     const car = state.cars[0];
-    statAlive.textContent = car && car.damaged ? 'Crashed' : 'Driving';
+    statAlive.textContent = car && car.damaged ? 'Crash' : 'Drive';
+    statOvertakes.textContent = car ? String(car.overtakes) : '0';
     const curM = ((car ? car.bestDistance : 0) / PIXELS_PER_METER).toFixed(1);
     const allM = (state.allTimeBestDistance / PIXELS_PER_METER).toFixed(1);
     statGenBest.textContent = `${curM} m`;
     statAllTimeBest.textContent = `${allM} m`;
+    statBestLaps.textContent = String(state.bestLapsOnTrack);
   } else {
     let aliveCount = 0;
     for (let i = 0; i < state.cars.length; i++) {
       if (!state.cars[i].damaged) aliveCount++;
     }
-    statAlive.textContent = `${aliveCount} / ${state.cars.length}`;
+    statAlive.textContent = `${aliveCount}/${state.cars.length}`;
+    statOvertakes.textContent = state.leaderCar ? String(state.leaderCar.overtakes) : '0';
     statGenBest.textContent = `${(state.genBestDistance / PIXELS_PER_METER).toFixed(1)} m`;
     statAllTimeBest.textContent = `${(state.allTimeBestDistance / PIXELS_PER_METER).toFixed(1)} m`;
+    statBestLaps.textContent = String(state.bestLapsOnTrack);
   }
 
-  const obsCount = world.obstacles.length;
+  const obsCount = activeWorld.obstacles.length;
   btnClearObstacles.hidden = obsCount === 0;
   if (obsCount > 0) {
     btnClearObstacles.textContent = `Clear Obstacles (${obsCount})`;
   }
 }
 
-// Step physics simulation by 1 tick
+/**
+ * Handles 1.5s crash penalty respawning for either racer during Race AI.
+ */
+function handleRacerRespawn(car, activeTraffic, isPlayer) {
+  if (!car.damaged) return;
+
+  if (car.respawnTicks <= 0) {
+    car.respawnTicks = RESPAWN_PENALTY_TICKS;
+    if (isPlayer) {
+      showToast(
+        car.ranRedLight
+          ? 'Red light! 1.5s respawn penalty'
+          : 'Crashed! Respawning in 1.5s...',
+        { danger: true }
+      );
+    }
+    return;
+  }
+
+  car.respawnTicks -= 1;
+  if (car.respawnTicks <= 0) {
+    const pullback = car.ranRedLight ? 38 : 12;
+    const safeProgress = Math.max(0, (car._unwrappedProgress || 0) - pullback);
+    car._unwrappedProgress = safeProgress;
+    const pose = activeWorld.sampleAtArc(
+      activeWorld.startArcPos + safeProgress,
+      isPlayer ? 16 : -16
+    );
+    car.respawnAtPose(pose, activeWorld, activeTraffic);
+  }
+}
+
+function stepRaceSimulation() {
+  const { playerCar, rivalCar } = state.race;
+  if (!playerCar || !rivalCar) return;
+
+  state.leaderCar = playerCar;
+
+  // 1. Pre-race 3 - 2 - 1 Countdown (hold racers & traffic on grid)
+  if (state.race.phase === 'COUNTDOWN') {
+    state.race.countdownTicks -= 1;
+    if (state.race.countdownTicks > 0) {
+      const sec = Math.ceil(state.race.countdownTicks / 60);
+      raceCountdown.textContent = String(sec);
+      raceCountdown.classList.remove('go');
+      raceCountdown.hidden = false;
+    } else {
+      state.race.phase = 'RACING';
+      state.race.goFlashTicks = GO_BANNER_TICKS;
+      raceCountdown.textContent = 'GO!';
+      raceCountdown.classList.add('go');
+      raceCountdown.hidden = false;
+    }
+    return;
+  }
+
+  if (state.race.phase === 'FINISHED') {
+    return;
+  }
+
+  // Fade out 'GO!' banner shortly after launch
+  if (state.race.goFlashTicks > 0) {
+    state.race.goFlashTicks -= 1;
+    if (state.race.goFlashTicks === 0) {
+      raceCountdown.hidden = true;
+    }
+  }
+
+  // 2. Active Racing Tick
+  state.race.raceTicks += 1;
+  activeWorld.updateSignals();
+  trafficManager.update(activeWorld);
+  const activeTraffic = trafficManager.activeCars;
+
+  if (!playerCar.damaged) {
+    playerCar.update(activeWorld, activeTraffic);
+    // In Race AI, crossing an active red stop-line also triggers the 1.5s penalty for fair rules
+    if (playerCar.manualRedLightAlert) {
+      playerCar.damaged = true;
+      playerCar.ranRedLight = true;
+    }
+  }
+  if (!rivalCar.damaged) {
+    rivalCar.update(activeWorld, activeTraffic);
+  }
+
+  handleRacerRespawn(playerCar, activeTraffic, true);
+  handleRacerRespawn(rivalCar, activeTraffic, false);
+
+  // Track Player lap split times
+  if (playerCar.completedNewLap) {
+    const lapTicks = state.race.raceTicks - state.race.lapStartTick;
+    if (
+      lapTicks > 30 &&
+      (state.race.bestLapTicks === null || lapTicks < state.race.bestLapTicks)
+    ) {
+      state.race.bestLapTicks = lapTicks;
+    }
+    state.race.lapStartTick = state.race.raceTicks;
+  }
+
+  const maxDist = Math.max(playerCar.bestDistance, rivalCar.bestDistance);
+  if (maxDist > state.allTimeBestDistance) {
+    state.allTimeBestDistance = maxDist;
+  }
+
+  // 3. Checkered Flag Finish Condition
+  const targetLaps = state.race.targetLaps;
+  const playerDone = playerCar.bestLaps >= targetLaps;
+  const rivalDone = rivalCar.bestLaps >= targetLaps;
+
+  if (playerDone || rivalDone) {
+    state.race.phase = 'FINISHED';
+    raceCountdown.hidden = true;
+
+    const playerWon =
+      playerDone && (!rivalDone || playerCar.distance >= rivalCar.distance);
+    const marginM = Math.abs(playerCar.distance - rivalCar.distance) / PIXELS_PER_METER;
+
+    raceFinishTag.textContent = `${
+      state.worldMode === 'CITY' ? 'City Circuit' : trackWorld.trackName
+    } · ${targetLaps} ${targetLaps === 1 ? 'Lap' : 'Laps'}`;
+    raceFinishTitle.textContent = playerWon ? 'You Win!' : 'AI Wins!';
+    raceFinishTitle.classList.toggle('ai-win', !playerWon);
+    raceFinishSub.textContent = playerWon
+      ? `Finished +${marginM.toFixed(1)}m ahead of ${state.race.rivalSourceLabel}`
+      : `${state.race.rivalSourceLabel} finished +${marginM.toFixed(1)}m ahead`;
+
+    raceFinalTime.textContent = formatRaceTicks(state.race.raceTicks);
+    raceFinalBestLap.textContent =
+      state.race.bestLapTicks !== null
+        ? formatRaceTicks(state.race.bestLapTicks)
+        : formatRaceTicks(Math.round(state.race.raceTicks / targetLaps));
+    raceFinishBanner.hidden = false;
+  }
+}
+
 function stepSimulation() {
+  if (state.mode === 'RACE') {
+    stepRaceSimulation();
+    return;
+  }
+
+  activeWorld.updateSignals();
+  trafficManager.update(activeWorld);
+  const activeTraffic = trafficManager.activeCars;
+
   let aliveCount = 0;
   let bestAliveCar = null;
   let bestOverallCar = state.cars[0] || null;
@@ -516,7 +1067,10 @@ function stepSimulation() {
   for (let i = 0; i < state.cars.length; i++) {
     const car = state.cars[i];
     if (!car.damaged) {
-      car.update(world);
+      car.update(activeWorld, activeTraffic);
+      if (car.manualRedLightAlert) {
+        showToast('Red Light!', { danger: true });
+      }
     }
 
     if (car.bestDistance > genMaxDist) {
@@ -552,8 +1106,8 @@ function stepSimulation() {
 
   state.leaderCar = bestAliveCar || bestOverallCar;
 
-  // Mastery-Based Auto-Rotate: rotate to a new track once leading car completes 1 full lap
   if (
+    state.worldMode === 'TRACK' &&
     state.mode === 'AI' &&
     state.autoRotateTrack &&
     state.leaderCar &&
@@ -563,15 +1117,14 @@ function stepSimulation() {
     return;
   }
 
-  // Automatically start next generation as soon as all AI cars are dead
   if (state.mode === 'AI' && aliveCount === 0 && state.cars.length > 0) {
     advanceGeneration();
   }
 }
 
-// Render Frame (World + Leading Car Brain Visualizer once per frame)
 function render() {
-  ctx.fillStyle = '#0b0f17';
+  const isNight = state.isNight;
+  ctx.fillStyle = isNight ? '#050811' : '#0b0f17';
   ctx.fillRect(0, 0, camera.viewportWidth, camera.viewportHeight);
 
   camera.zoom = lerp(camera.zoom, camera.targetZoom, 0.14);
@@ -585,33 +1138,66 @@ function render() {
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
 
-  world.draw(ctx, camera);
+  activeWorld.draw(ctx, camera, { isNight });
+  trafficManager.draw(ctx, { isNight });
 
-  for (let i = 0; i < state.cars.length; i++) {
-    const car = state.cars[i];
-    if (car === state.leaderCar) continue;
-    car.draw(ctx, { isLeader: false, showSensors: false });
-  }
+  if (state.mode === 'RACE') {
+    const { rivalCar, playerCar } = state.race;
+    if (rivalCar) {
+      rivalCar.draw(ctx, {
+        isHero: true,
+        showSensors: state.showSensors,
+        isNight
+      });
+    }
+    if (playerCar) {
+      playerCar.draw(ctx, {
+        isLeader: true,
+        showSensors: false,
+        isNight
+      });
+    }
+  } else {
+    for (let i = 0; i < state.cars.length; i++) {
+      const car = state.cars[i];
+      if (car === state.leaderCar) continue;
+      car.draw(ctx, { isLeader: false, showSensors: false, isNight });
+    }
 
-  if (state.leaderCar) {
-    state.leaderCar.draw(ctx, {
-      isLeader: true,
-      showSensors: state.showSensors
-    });
+    if (state.leaderCar) {
+      state.leaderCar.draw(ctx, {
+        isLeader: true,
+        showSensors: state.showSensors,
+        isNight
+      });
+    }
   }
 
   ctx.restore();
 
+  // Render Minimap once per animation frame (Player = cyan, AI Rival = amber)
+  activeWorld.drawMinimap(minimapCtx, MINIMAP_SIZE, MINIMAP_SIZE, {
+    leaderCar: state.leaderCar,
+    rivalCar: state.mode === 'RACE' ? state.race.rivalCar : null,
+    trafficCars: trafficManager.activeCars,
+    isManual: state.mode === 'MANUAL',
+    isNight
+  });
+
+  // Render Neural Network Visualizer once per animation frame
   if (state.showBrain) {
-    const activeBrain =
-      state.mode === 'AI' && state.leaderCar && state.leaderCar.brain
-        ? state.leaderCar.brain
-        : (state.championEntry && state.championEntry.brain) || fallbackPreviewBrain;
+    let activeBrain = fallbackPreviewBrain;
+    if (state.mode === 'RACE' && state.race.rivalCar && state.race.rivalCar.brain) {
+      activeBrain = state.race.rivalCar.brain;
+    } else if (state.mode === 'AI' && state.leaderCar && state.leaderCar.brain) {
+      activeBrain = state.leaderCar.brain;
+    } else if (state.championEntry && state.championEntry.brain) {
+      activeBrain = state.championEntry.brain;
+    }
     brainVisualizer.render(activeBrain);
   }
 }
 
-// Main 60 FPS Animation Loop
 function animate() {
   for (let s = 0; s < state.simSpeed; s++) {
     stepSimulation();
@@ -622,16 +1208,48 @@ function animate() {
 }
 
 // UI & Canvas Event Bindings
+btnWorldTrack.addEventListener('click', () => setWorldMode('TRACK'));
+btnWorldCity.addEventListener('click', () => setWorldMode('CITY'));
 btnModeAI.addEventListener('click', () => setMode('AI'));
 btnModeManual.addEventListener('click', () => setMode('MANUAL'));
+btnModeRace.addEventListener('click', () => setMode('RACE'));
+
+btnRaceRematch.addEventListener('click', () => {
+  startRace();
+});
+
+raceLapButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    raceLapButtons.forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.race.targetLaps = Number(btn.dataset.racelaps) || 2;
+    if (state.mode === 'RACE') {
+      startRace();
+    }
+  });
+});
+
+function setNightMode(enableNight) {
+  if (state.isNight === enableNight) return;
+  state.isNight = enableNight;
+  btnThemeDay.classList.toggle('active', !enableNight);
+  btnThemeNight.classList.toggle('active', enableNight);
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('night-mode', enableNight);
+  }
+  showToast(enableNight ? 'Night Mode enabled' : 'Day Mode enabled');
+}
+
+btnThemeDay.addEventListener('click', () => setNightMode(false));
+btnThemeNight.addEventListener('click', () => setNightMode(true));
 
 btnNewTrack.addEventListener('click', () => {
-  changeTrack({ useDefault: false, preserveExactPopulation: true });
-  showToast(`Generated ${world.trackName} — brains preserved`);
+  changeTrack({ useDefault: false });
+  showToast(`Generated ${trackWorld.trackName} — brains preserved`);
 });
 
 btnDefaultTrack.addEventListener('click', () => {
-  changeTrack({ useDefault: true, preserveExactPopulation: true });
+  changeTrack({ useDefault: true });
   showToast('Restored Default track — brains preserved');
 });
 
@@ -642,6 +1260,38 @@ chkAutoRotate.addEventListener('change', (e) => {
       ? 'Auto-Rotate ON (rotates after 1 full lap)'
       : 'Auto-Rotate OFF'
   );
+});
+
+chkTrafficLights.addEventListener('change', (e) => {
+  cityWorld.trafficLightsEnabled = e.target.checked;
+  restartCurrentPopulationOnWorld({ resetRecords: true });
+  showToast(
+    cityWorld.trafficLightsEnabled
+      ? 'City Traffic Lights ON'
+      : 'City Traffic Lights OFF'
+  );
+});
+
+chkTraffic.addEventListener('change', (e) => {
+  trafficManager.enabled = e.target.checked;
+  trafficCountGroup.hidden = !trafficManager.enabled;
+  restartCurrentPopulationOnWorld({ resetRecords: true });
+  showToast(
+    trafficManager.enabled
+      ? `NPC Traffic ON (${trafficManager.count} cars)`
+      : 'NPC Traffic OFF'
+  );
+});
+
+sliderTrafficCount.addEventListener('input', (e) => {
+  const count = Number(e.target.value);
+  trafficManager.count = count;
+  valTrafficCount.textContent = String(count);
+});
+
+sliderTrafficCount.addEventListener('change', () => {
+  restartCurrentPopulationOnWorld({ resetRecords: true });
+  showToast(`Spawned ${trafficManager.count} NPC traffic cars`);
 });
 
 sliderMutation.addEventListener('input', (e) => {
@@ -665,9 +1315,7 @@ sliderPopulation.addEventListener('change', () => {
 
 speedButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
-    speedButtons.forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    state.simSpeed = Number(btn.dataset.speed) || 1;
+    setSimSpeed(Number(btn.dataset.speed) || 1);
   });
 });
 
@@ -688,7 +1336,7 @@ btnNextGen.addEventListener('click', () => {
 btnSaveBrain.addEventListener('click', () => {
   const bestInGen = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
   const candidate =
-    (state.leaderCar && state.leaderCar.brain) ||
+    (state.mode === 'AI' && state.leaderCar && state.leaderCar.brain) ||
     (bestInGen && bestInGen.brain) ||
     (state.championEntry && state.championEntry.brain);
 
@@ -717,12 +1365,11 @@ btnDiscardBrain.addEventListener('click', () => {
 });
 
 btnClearObstacles.addEventListener('click', () => {
-  world.clearObstacles();
+  activeWorld.clearObstacles();
   syncHUD();
-  showToast('Cleared all track obstacles');
+  showToast('Cleared all road obstacles');
 });
 
-// Mouse-wheel zoom on canvas
 canvas.addEventListener(
   'wheel',
   (e) => {
@@ -733,7 +1380,6 @@ canvas.addEventListener(
   { passive: false }
 );
 
-// Click on track to place or remove static rectangular obstacles
 canvas.addEventListener('click', (e) => {
   const rect = canvas.getBoundingClientRect();
   const screenX = e.clientX - rect.left;
@@ -742,10 +1388,10 @@ canvas.addEventListener('click', (e) => {
   const worldX = (screenX - camera.viewportWidth / 2) / camera.zoom + camera.x;
   const worldY = (screenY - camera.viewportHeight / 2) / camera.zoom + camera.y;
 
-  const res = world.toggleObstacleAt(worldX, worldY);
+  const res = activeWorld.toggleObstacleAt(worldX, worldY);
   if (res.action === 'added') {
     syncHUD();
-    showToast('Placed obstacle on track');
+    showToast('Placed obstacle on road');
   } else if (res.action === 'removed') {
     syncHUD();
     showToast('Removed obstacle');
@@ -754,11 +1400,15 @@ canvas.addEventListener('click', (e) => {
   }
 });
 
-// Keyboard shortcut 'R' to reset manual car quickly
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyR' && state.mode === 'MANUAL') {
-    spawnSimulation();
-    showToast('Car reset to start line');
+  if (e.code === 'KeyR') {
+    if (state.mode === 'RACE') {
+      startRace();
+      showToast('Race restarted!');
+    } else if (state.mode === 'MANUAL') {
+      spawnSimulation();
+      showToast('Car and traffic reset to start');
+    }
   }
 });
 
@@ -771,5 +1421,6 @@ if (initialSaved) {
     bestDistance: 0
   };
 }
+syncModeControlsUI();
 spawnSimulation();
 requestAnimationFrame(animate);
