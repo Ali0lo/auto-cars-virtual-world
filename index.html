@@ -71,8 +71,48 @@
         <h1>AutoSim 2D</h1>
       </div>
       <div class="header-badges">
-        <span class="boost-badge" id="boostMutationBadge" hidden>Boosted Mutation</span>
+        <span class="boost-badge" id="boostMutationBadge" hidden>Boosted</span>
         <span class="brain-badge" id="brainStatusBadge">Random Init</span>
+        <button
+          type="button"
+          class="sound-toggle-btn"
+          id="btnSoundToggle"
+          aria-pressed="false"
+          aria-label="Toggle Sound Effects (M)"
+          title="Toggle Sound Effects (M)"
+        >
+          <svg
+            class="sound-svg"
+            id="soundIconMuted"
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+          >
+            <path d="M2 5.8h2.6L8 3v10L4.6 10.2H2V5.8z" fill="currentColor" />
+            <path
+              d="M10.5 6l3.5 4M14 6l-3.5 4"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+          <svg
+            class="sound-svg"
+            id="soundIconOn"
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            hidden
+          >
+            <path d="M2 5.8h2.6L8 3v10L4.6 10.2H2V5.8z" fill="currentColor" />
+            <path
+              d="M10.4 5.5a3.4 3.4 0 0 1 0 5M12.4 3.8a6 6 0 0 1 0 8.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span id="soundLabel">Muted</span>
+        </button>
       </div>
     </header>
 

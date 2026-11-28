@@ -4,6 +4,7 @@ import { Car, BRAIN_TOPOLOGY } from './car.js';
 import { TrafficManager } from './traffic.js';
 import { NeuralNetwork } from './network.js';
 import { Visualizer } from './visualizer.js';
+import { AudioEngine } from './audio.js';
 import { lerp, clamp } from './utils.js';
 
 const STORAGE_KEY = 'autoCars_bestBrain_v3';
@@ -46,6 +47,10 @@ const hudPanel = document.getElementById('hudPanel');
 const modeDot = document.getElementById('modeDot');
 const boostMutationBadge = document.getElementById('boostMutationBadge');
 const brainStatusBadge = document.getElementById('brainStatusBadge');
+const btnSoundToggle = document.getElementById('btnSoundToggle');
+const soundIconMuted = document.getElementById('soundIconMuted');
+const soundIconOn = document.getElementById('soundIconOn');
+const soundLabel = document.getElementById('soundLabel');
 
 const btnWorldTrack = document.getElementById('btnWorldTrack');
 const btnWorldCity = document.getElementById('btnWorldCity');
@@ -152,6 +157,7 @@ const cityWorld = new CityWorld();
 let activeWorld = trackWorld;
 
 const trafficManager = new TrafficManager(4.4);
+const audioEngine = new AudioEngine();
 
 const state = {
   worldMode: 'TRACK', // 'TRACK' | 'CITY'
@@ -236,6 +242,21 @@ function showToast(message, { danger = false } = {}) {
     hudToast.classList.remove('active');
     hudToast.classList.remove('danger');
   }, 2200);
+}
+
+function syncSoundButtonUI() {
+  const isOn = !audioEngine.muted;
+  btnSoundToggle.classList.toggle('active', isOn);
+  btnSoundToggle.setAttribute('aria-pressed', String(isOn));
+  soundIconMuted.hidden = isOn;
+  soundIconOn.hidden = !isOn;
+  soundLabel.textContent = isOn ? 'Sound On' : 'Muted';
+}
+
+function toggleSound() {
+  const muted = audioEngine.toggleMute();
+  syncSoundButtonUI();
+  showToast(muted ? 'Sound Muted' : 'Synthesized Web Audio ON');
 }
 
 function setSimSpeed(speed) {
@@ -470,6 +491,7 @@ function startRace({ announceFallback = false } = {}) {
   raceCountdown.hidden = false;
   raceCountdown.classList.remove('go');
   raceCountdown.textContent = '3';
+  audioEngine.playCountdownBeep(3);
 
   camera.x = playerCar.x;
   camera.y = playerCar.y;
@@ -951,9 +973,13 @@ function stepRaceSimulation() {
 
   // 1. Pre-race 3 - 2 - 1 Countdown (hold racers & traffic on grid)
   if (state.race.phase === 'COUNTDOWN') {
+    const prevSec = Math.ceil(state.race.countdownTicks / 60);
     state.race.countdownTicks -= 1;
     if (state.race.countdownTicks > 0) {
       const sec = Math.ceil(state.race.countdownTicks / 60);
+      if (sec !== prevSec) {
+        audioEngine.playCountdownBeep(sec);
+      }
       raceCountdown.textContent = String(sec);
       raceCountdown.classList.remove('go');
       raceCountdown.hidden = false;
@@ -963,6 +989,7 @@ function stepRaceSimulation() {
       raceCountdown.textContent = 'GO!';
       raceCountdown.classList.add('go');
       raceCountdown.hidden = false;
+      audioEngine.playCountdownBeep('GO');
     }
     return;
   }
@@ -991,6 +1018,9 @@ function stepRaceSimulation() {
     if (playerCar.manualRedLightAlert) {
       playerCar.damaged = true;
       playerCar.ranRedLight = true;
+      audioEngine.playRedLightBuzz();
+    } else if (playerCar.damaged) {
+      audioEngine.playCrash();
     }
   }
   if (!rivalCar.damaged) {
@@ -1010,6 +1040,9 @@ function stepRaceSimulation() {
       state.race.bestLapTicks = lapTicks;
     }
     state.race.lapStartTick = state.race.raceTicks;
+    if (playerCar.bestLaps < state.race.targetLaps) {
+      audioEngine.playLapChime({ isWin: false });
+    }
   }
 
   const maxDist = Math.max(playerCar.bestDistance, rivalCar.bestDistance);
@@ -1028,6 +1061,11 @@ function stepRaceSimulation() {
 
     const playerWon =
       playerDone && (!rivalDone || playerCar.distance >= rivalCar.distance);
+    if (playerWon) {
+      audioEngine.playLapChime({ isWin: true });
+    } else {
+      audioEngine.playRedLightBuzz();
+    }
     const marginM = Math.abs(playerCar.distance - rivalCar.distance) / PIXELS_PER_METER;
 
     raceFinishTag.textContent = `${
@@ -1058,6 +1096,9 @@ function stepSimulation() {
   trafficManager.update(activeWorld);
   const activeTraffic = trafficManager.activeCars;
 
+  const prevLeader = state.leaderCar;
+  const wasPrevLeaderDamaged = prevLeader ? prevLeader.damaged : true;
+
   let aliveCount = 0;
   let bestAliveCar = null;
   let bestOverallCar = state.cars[0] || null;
@@ -1070,6 +1111,14 @@ function stepSimulation() {
       car.update(activeWorld, activeTraffic);
       if (car.manualRedLightAlert) {
         showToast('Red Light!', { danger: true });
+        audioEngine.playRedLightBuzz();
+      }
+      if (state.mode === 'MANUAL') {
+        if (car.damaged) {
+          audioEngine.playCrash();
+        } else if (car.completedNewLap) {
+          audioEngine.playLapChime({ isWin: false });
+        }
       }
     }
 
@@ -1100,8 +1149,25 @@ function stepSimulation() {
     state.allTimeBestDistance = genMaxDist;
   }
 
+  if (
+    state.mode === 'AI' &&
+    state.simSpeed < 5 &&
+    prevLeader &&
+    !wasPrevLeaderDamaged &&
+    prevLeader.damaged
+  ) {
+    if (prevLeader.ranRedLight) {
+      audioEngine.playRedLightBuzz();
+    } else {
+      audioEngine.playCrash();
+    }
+  }
+
   if (genMaxLaps > state.bestLapsOnTrack) {
     state.bestLapsOnTrack = genMaxLaps;
+    if (state.mode === 'AI') {
+      audioEngine.playLapChime({ isWin: false });
+    }
   }
 
   state.leaderCar = bestAliveCar || bestOverallCar;
@@ -1202,6 +1268,18 @@ function animate() {
   for (let s = 0; s < state.simSpeed; s++) {
     stepSimulation();
   }
+
+  const activeAudioCar =
+    state.mode === 'RACE'
+      ? state.race.playerCar
+      : state.mode === 'MANUAL'
+        ? state.cars[0]
+        : state.leaderCar;
+  audioEngine.updateFrame(activeAudioCar, {
+    simSpeed: state.simSpeed,
+    isActiveDriving: state.mode !== 'RACE' || state.race.phase === 'RACING'
+  });
+
   render();
   syncHUD();
   requestAnimationFrame(animate);
@@ -1400,7 +1478,23 @@ canvas.addEventListener('click', (e) => {
   }
 });
 
+// Lazy Web Audio unlock on first user interaction + Mute toggle (button or M key)
+const unlockAudioOnce = () => {
+  audioEngine.unlock();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
+btnSoundToggle.addEventListener('click', toggleSound);
+
 window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) {
+    return;
+  }
+  if (e.code === 'KeyM') {
+    toggleSound();
+    return;
+  }
   if (e.code === 'KeyR') {
     if (state.mode === 'RACE') {
       startRace();
@@ -1413,6 +1507,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Initialize from localStorage if available & start simulation
+syncSoundButtonUI();
 const initialSaved = loadSavedBrain();
 if (initialSaved) {
   state.championEntry = {
