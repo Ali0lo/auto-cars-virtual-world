@@ -7,7 +7,7 @@ import {
   boundsOverlap,
   pointInPolygon,
   createRadialGlowSprite
-} from './utils.js';
+} from '../core/utils.js';
 
 // 5x5 Street Grid geometry: 5 avenues x 5 cross-streets enclosing 16 (4x4) city blocks
 const GRID_STREETS = 5;

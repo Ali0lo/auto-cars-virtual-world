@@ -1,4 +1,4 @@
-import { lerp, clamp } from './utils.js';
+import { lerp, clamp } from '../core/utils.js';
 
 const INPUT_LABELS = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'SPD'];
 const OUTPUT_LABELS = ['THR', 'STR'];

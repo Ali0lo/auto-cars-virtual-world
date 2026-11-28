@@ -1,4 +1,4 @@
-import { lerp, getIntersection, boundsOverlap } from './utils.js';
+import { lerp, getIntersection, boundsOverlap } from '../core/utils.js';
 
 /**
  * Wide-angle 9-ray distance sensor (165 deg spread, 280px range).

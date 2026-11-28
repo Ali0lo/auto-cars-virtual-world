@@ -1,4 +1,4 @@
-import { clamp, gaussianRandom } from './utils.js';
+import { clamp, gaussianRandom } from '../core/utils.js';
 
 const WEIGHT_LIMIT = 1.8;
 

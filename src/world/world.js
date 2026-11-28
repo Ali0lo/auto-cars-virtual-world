@@ -6,7 +6,7 @@ import {
   getIntersection,
   getPolyBounds,
   pointInPolygon
-} from './utils.js';
+} from '../core/utils.js';
 
 const DEFAULT_WAYPOINTS = [
   { x: 0, y: 260 },

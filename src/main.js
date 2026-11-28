@@ -1,11 +1,11 @@
-import { World } from './world.js';
-import { CityWorld } from './city.js';
-import { Car, BRAIN_TOPOLOGY } from './car.js';
-import { TrafficManager } from './traffic.js';
-import { NeuralNetwork } from './network.js';
-import { Visualizer } from './visualizer.js';
-import { AudioEngine } from './audio.js';
-import { lerp, clamp } from './utils.js';
+import { World } from './world/world.js';
+import { CityWorld } from './world/city.js';
+import { Car, BRAIN_TOPOLOGY } from './core/car.js';
+import { TrafficManager } from './world/traffic.js';
+import { NeuralNetwork } from './ai/network.js';
+import { Visualizer } from './ui/visualizer.js';
+import { AudioEngine } from './core/audio.js';
+import { lerp, clamp } from './core/utils.js';
 
 const STORAGE_KEY = 'autoCars_bestBrain_v3';
 const LEGACY_KEYS = ['autoCars_bestBrain_v1', 'autoCars_bestBrain_v2'];

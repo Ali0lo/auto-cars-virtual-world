@@ -3,7 +3,7 @@ import {
   mulberry32,
   createHeadlightBeamSprite,
   createRadialGlowSprite
-} from './utils.js';
+} from '../core/utils.js';
 
 const SAFE_AHEAD_PX = 300;
 const SAFE_BEHIND_PX = 180;

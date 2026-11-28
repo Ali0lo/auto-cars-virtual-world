@@ -1,5 +1,5 @@
-import { Sensor } from './sensor.js';
-import { NeuralNetwork } from './network.js';
+import { Sensor } from '../ai/sensor.js';
+import { NeuralNetwork } from '../ai/network.js';
 import {
   lerp,
   clamp,
