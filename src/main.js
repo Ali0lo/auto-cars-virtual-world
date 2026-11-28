@@ -4,6 +4,7 @@ import { Car, BRAIN_TOPOLOGY } from './core/car.js';
 import { TrafficManager } from './world/traffic.js';
 import { NeuralNetwork } from './ai/network.js';
 import { Visualizer } from './ui/visualizer.js';
+import { EvolutionChart } from './ui/chart.js';
 import { AudioEngine } from './core/audio.js';
 import { lerp, clamp } from './core/utils.js';
 
@@ -94,20 +95,28 @@ const valPopulation = document.getElementById('valPopulation');
 const speedButtons = document.querySelectorAll('[data-speed]');
 const chkSensors = document.getElementById('chkSensors');
 const chkBrain = document.getElementById('chkBrain');
+const chkChart = document.getElementById('chkChart');
 const btnNextGen = document.getElementById('btnNextGen');
 const brainActionsRow = document.getElementById('brainActionsRow');
 const btnSaveBrain = document.getElementById('btnSaveBrain');
 const btnDiscardBrain = document.getElementById('btnDiscardBrain');
+const btnExportBrain = document.getElementById('btnExportBrain');
+const btnImportBrain = document.getElementById('btnImportBrain');
+const inputImportBrain = document.getElementById('inputImportBrain');
 const btnClearObstacles = document.getElementById('btnClearObstacles');
 const hudToast = document.getElementById('hudToast');
 const viewportHint = document.getElementById('viewportHint');
 
-// Brain Visualizer DOM Elements
+// Brain Visualizer & Live Evolution Chart DOM Elements
 const brainPanel = document.getElementById('brain-panel');
 const brainPanelTitle = document.getElementById('brainPanelTitle');
 const brainCanvas = document.getElementById('brain-canvas');
 const brainManualBadge = document.getElementById('brainManualBadge');
 const brainVisualizer = new Visualizer(brainCanvas, 320, 216);
+
+const chartPanel = document.getElementById('chart-panel');
+const chartCanvas = document.getElementById('chart-canvas');
+const evolutionChart = new EvolutionChart(chartCanvas, 304, 136);
 
 /**
  * Builds a competent pre-tuned baseline [10, 8, 2] rival brain used when the user
@@ -169,6 +178,7 @@ const state = {
   isNight: false,
   showSensors: true,
   showBrain: true,
+  showChart: true,
   autoRotateTrack: false,
   bestLapsOnTrack: 0,
   stagnantGenerations: 0,
@@ -228,6 +238,7 @@ function resizeCanvas() {
   minimapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   brainVisualizer.syncSize(320, 216);
+  evolutionChart.syncSize(304, 136);
 }
 
 window.addEventListener('resize', resizeCanvas);
@@ -587,6 +598,7 @@ function setWorldMode(nextWorldMode) {
   activeWorld = nextWorldMode === 'CITY' ? cityWorld : trackWorld;
   activeWorld.clearObstacles();
   activeWorld.setRouteRestrictions(state.mode !== 'MANUAL');
+  evolutionChart.markTrackSwitch();
 
   syncModeControlsUI();
   restartCurrentPopulationOnWorld({ resetRecords: true });
@@ -613,6 +625,7 @@ function changeTrack({ useDefault = false, seed = null } = {}) {
   } else {
     trackWorld.generateTrack(seed);
   }
+  evolutionChart.markTrackSwitch();
 
   restartCurrentPopulationOnWorld({ resetRecords: true });
   const pt = trackWorld.getSpawnPoint();
@@ -809,6 +822,20 @@ function advanceGeneration({ rotateReason = null } = {}) {
       }
     }
   }
+
+  let distSum = 0;
+  for (let i = 0; i < state.cars.length; i++) {
+    distSum += state.cars[i].bestDistance;
+  }
+  const genAvgDist = state.cars.length > 0 ? distSum / state.cars.length : 0;
+
+  evolutionChart.recordGeneration({
+    gen: state.generation,
+    allTimeBestM: state.allTimeBestDistance / PIXELS_PER_METER,
+    genBestM: state.genBestDistance / PIXELS_PER_METER,
+    genAvgM: genAvgDist / PIXELS_PER_METER,
+    rotatedTrack: rotateReason === 'lap_mastered'
+  });
 
   state.generation += 1;
 
@@ -1262,6 +1289,24 @@ function render() {
     }
     brainVisualizer.render(activeBrain);
   }
+
+  // Render Live Evolution Chart once per animation frame
+  if (state.showChart) {
+    let livePoint = null;
+    if (state.mode === 'AI' && state.cars.length > 0) {
+      let sumBest = 0;
+      for (let i = 0; i < state.cars.length; i++) {
+        sumBest += state.cars[i].bestDistance;
+      }
+      livePoint = {
+        gen: state.generation,
+        allTimeBestM: state.allTimeBestDistance / PIXELS_PER_METER,
+        genBestM: state.genBestDistance / PIXELS_PER_METER,
+        genAvgM: sumBest / state.cars.length / PIXELS_PER_METER
+      };
+    }
+    evolutionChart.render(livePoint);
+  }
 }
 
 function animate() {
@@ -1407,6 +1452,143 @@ chkBrain.addEventListener('change', (e) => {
   hudPanel.classList.toggle('brain-collapsed', !state.showBrain);
 });
 
+chkChart.addEventListener('change', (e) => {
+  state.showChart = e.target.checked;
+  chartPanel.hidden = !state.showChart;
+});
+
+function isValidNetworkPayload(net) {
+  if (!NeuralNetwork.matchesShape(net, BRAIN_TOPOLOGY)) return false;
+  for (let l = 0; l < net.levels.length; l++) {
+    const lvl = net.levels[l];
+    const inLen = lvl.inputs.length;
+    const outLen = lvl.outputs.length;
+    if (
+      !Array.isArray(lvl.biases) ||
+      lvl.biases.length !== outLen ||
+      !lvl.biases.every(Number.isFinite)
+    ) {
+      return false;
+    }
+    if (!Array.isArray(lvl.weights) || lvl.weights.length !== inLen) {
+      return false;
+    }
+    for (let i = 0; i < inLen; i++) {
+      const row = lvl.weights[i];
+      if (
+        !Array.isArray(row) ||
+        row.length !== outLen ||
+        !row.every(Number.isFinite)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function createBrainExportPayload() {
+  const bestInGen = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
+  const candidate =
+    (state.mode === 'AI' && bestInGen && bestInGen.brain) ||
+    (state.mode === 'RACE' && state.race.rivalCar && state.race.rivalCar.brain) ||
+    (state.championEntry && state.championEntry.brain) ||
+    loadSavedBrain();
+
+  if (!candidate) return null;
+
+  const bestDistPx = Math.max(
+    state.allTimeBestDistance,
+    bestInGen ? bestInGen.bestDistance : 0,
+    state.championEntry ? state.championEntry.bestDistance : 0
+  );
+
+  return {
+    version: 3,
+    topology: [...BRAIN_TOPOLOGY],
+    mode: state.worldMode.toLowerCase(),
+    generation: state.generation,
+    bestDistance: Number((bestDistPx / PIXELS_PER_METER).toFixed(1)),
+    network: NeuralNetwork.clone(candidate)
+  };
+}
+
+export function importBrainFromJson(rawJsonText) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch {
+    showToast('Invalid JSON file — could not parse', { danger: true });
+    return false;
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    showToast('Invalid brain JSON structure', { danger: true });
+    return false;
+  }
+
+  if (parsed.topology !== undefined) {
+    const validTopo =
+      Array.isArray(parsed.topology) &&
+      parsed.topology.length === BRAIN_TOPOLOGY.length &&
+      parsed.topology.every((n, idx) => n === BRAIN_TOPOLOGY[idx]);
+    if (!validTopo) {
+      showToast('Incompatible topology — expected [10, 8, 2]', { danger: true });
+      return false;
+    }
+  }
+
+  const netCandidate =
+    parsed.network && typeof parsed.network === 'object'
+      ? parsed.network
+      : parsed;
+
+  if (!isValidNetworkPayload(netCandidate)) {
+    showToast('Invalid [10, 8, 2] network weights or biases', { danger: true });
+    return false;
+  }
+
+  const importedBrain = NeuralNetwork.clone(netCandidate);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(importedBrain));
+
+  const importedBestM =
+    Number.isFinite(parsed.bestDistance) && parsed.bestDistance >= 0
+      ? parsed.bestDistance
+      : 160;
+  const importedBestPx = importedBestM * PIXELS_PER_METER;
+
+  state.championEntry = {
+    brain: NeuralNetwork.clone(importedBrain),
+    fitness: Math.max(100, importedBestPx),
+    bestDistance: importedBestPx
+  };
+  state.runnerUpEntry = null;
+
+  if (Number.isFinite(parsed.generation) && parsed.generation >= 1) {
+    state.generation = Math.max(1, Math.floor(parsed.generation));
+  }
+
+  if (state.mode === 'RACE') {
+    startRace();
+    showToast('Imported JSON brain as AI Rival!');
+  } else if (state.mode === 'AI') {
+    spawnSimulation([
+      {
+        brain: importedBrain,
+        fitness: Math.max(100, importedBestPx),
+        bestDistance: importedBestPx
+      }
+    ]);
+    showToast(`Imported [10, 8, 2] brain (Gen ${state.generation})`);
+  } else {
+    updateStatusBadges();
+    syncHUD();
+    showToast('Imported [10, 8, 2] brain to localStorage');
+  }
+
+  return true;
+}
+
 btnNextGen.addEventListener('click', () => {
   advanceGeneration();
 });
@@ -1436,10 +1618,58 @@ btnDiscardBrain.addEventListener('click', () => {
   }
   state.championEntry = null;
   state.runnerUpEntry = null;
+  evolutionChart.clear();
   resetPerTrackMetrics();
   state.generation = 1;
   spawnSimulation(null);
   showToast('Discarded saved brain — reset to random');
+});
+
+btnExportBrain.addEventListener('click', () => {
+  const payload = createBrainExportPayload();
+  if (!payload) {
+    showToast('No AI brain available to export', { danger: true });
+    return;
+  }
+
+  const filename = `brain-gen${payload.generation}-${payload.mode}.json`;
+  const jsonText = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonText], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  if (document.body && typeof document.body.appendChild === 'function') {
+    document.body.appendChild(link);
+  }
+  if (typeof link.click === 'function') {
+    link.click();
+  }
+  if (typeof link.remove === 'function') {
+    link.remove();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Exported ${filename}`);
+});
+
+btnImportBrain.addEventListener('click', () => {
+  if (typeof inputImportBrain.click === 'function') {
+    inputImportBrain.click();
+  }
+});
+
+inputImportBrain.addEventListener('change', async (e) => {
+  const file = e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    importBrainFromJson(rawText);
+  } catch {
+    showToast('Failed to read JSON file', { danger: true });
+  } finally {
+    inputImportBrain.value = '';
+  }
 });
 
 btnClearObstacles.addEventListener('click', () => {

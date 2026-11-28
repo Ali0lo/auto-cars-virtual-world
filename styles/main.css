@@ -604,7 +604,12 @@ input[type='range']::-moz-range-thumb {
 .dual-toggle-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  column-gap: 10px;
+  row-gap: 5px;
+}
+
+.toggle-row.span-full {
+  grid-column: 1 / -1;
 }
 
 .toggle-row {
@@ -840,21 +845,93 @@ input[type='range']::-moz-range-thumb {
   display: none;
 }
 
-/* Bottom-Left Viewport Hint */
-.viewport-hint {
+/* Live Evolution Sparkline Chart Panel (Bottom-Left) */
+.chart-panel {
   position: fixed;
   left: 16px;
-  bottom: 14px;
-  padding: 7px 12px;
+  bottom: 12px;
+  width: 304px;
+  background: var(--bg-panel);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.chart-panel[hidden] {
+  display: none;
+}
+
+.chart-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.chart-panel-title {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+}
+
+.legend-alltime {
+  color: var(--pos-teal);
+}
+
+.legend-best {
+  color: var(--accent);
+}
+
+.legend-avg {
+  color: #818cf8;
+}
+
+#chart-canvas {
+  display: block;
+  width: 304px;
+  height: 136px;
+}
+
+/* Bottom-Center Viewport Hint */
+.viewport-hint {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 12px;
+  padding: 6px 12px;
   border-radius: 8px;
   background: rgba(15, 22, 34, 0.72);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: 0.73rem;
+  white-space: nowrap;
   pointer-events: none;
   z-index: 5;
+}
+
+@media (max-width: 1040px) {
+  .viewport-hint {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -875,12 +952,8 @@ input[type='range']::-moz-range-thumb {
   }
 
   .minimap-panel,
-  .brain-panel {
+  .brain-panel,
+  .chart-panel {
     display: none;
-  }
-
-  .viewport-hint {
-    left: 12px;
-    bottom: 12px;
   }
 }

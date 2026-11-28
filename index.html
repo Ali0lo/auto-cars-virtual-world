@@ -296,6 +296,12 @@
           <input type="checkbox" id="chkBrain" checked />
           <span class="toggle-switch"></span>
         </label>
+
+        <label class="toggle-row span-full" for="chkChart">
+          <span>Evolution Chart</span>
+          <input type="checkbox" id="chkChart" checked />
+          <span class="toggle-switch"></span>
+        </label>
       </div>
     </section>
 
@@ -314,6 +320,21 @@
         </button>
       </div>
 
+      <div class="btn-row" id="brainIoRow">
+        <button type="button" class="btn btn-ghost" id="btnExportBrain">
+          Export JSON
+        </button>
+        <button type="button" class="btn btn-ghost" id="btnImportBrain">
+          Import JSON
+        </button>
+      </div>
+      <input
+        type="file"
+        id="inputImportBrain"
+        accept=".json,application/json"
+        hidden
+      />
+
       <button type="button" class="btn btn-ghost" id="btnClearObstacles" hidden>
         Clear Obstacles (0)
       </button>
@@ -321,6 +342,19 @@
 
     <footer class="hud-toast" id="hudToast" aria-live="polite"></footer>
   </aside>
+
+  <!-- Live Evolution Sparkline Chart Overlay (Bottom-Left) -->
+  <section class="chart-panel" id="chart-panel" aria-label="Live Evolution Progress Chart">
+    <header class="chart-panel-header">
+      <span class="chart-panel-title">Evolution &middot; 60G</span>
+      <span class="chart-legend">
+        <span class="legend-alltime">Max</span>
+        <span class="legend-best">Best</span>
+        <span class="legend-avg">Avg</span>
+      </span>
+    </header>
+    <canvas id="chart-canvas" width="304" height="136"></canvas>
+  </section>
 
   <!-- Real-Time Neural Network Visualizer Overlay (Bottom-Right) -->
   <section class="brain-panel" id="brain-panel" aria-label="Live Neural Network Visualizer">
