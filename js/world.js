@@ -1,4 +1,5 @@
 import {
+  lerp,
   clamp,
   mulberry32,
   normalizeAngle,
@@ -43,10 +44,44 @@ export class World {
     this.obstacles = [];
 
     this.centerSegments = [];
+    this.vertexTangents = [];
     this.totalTrackLength = 0;
+    this.startArcPos = 0;
     this.startPose = { x: 0, y: 0, angle: 0 };
 
     this.loadDefaultTrack();
+  }
+
+  getSpawnPoint() {
+    return {
+      x: this.startPose.x,
+      y: this.startPose.y,
+      angle: this.startPose.angle
+    };
+  }
+
+  setRouteRestrictions() {
+    // Closed-loop circuits are naturally bounded by inner/outer borders
+  }
+
+  resetSignals() {}
+
+  updateSignals() {}
+
+  getActiveStopLines() {
+    return [];
+  }
+
+  isWaitingAtRedLight() {
+    return false;
+  }
+
+  checkRedLightViolation() {
+    return false;
+  }
+
+  getUpcomingStopDistance() {
+    return null;
   }
 
   /**
@@ -284,6 +319,7 @@ export class World {
     const halfWidth = this.trackWidth / 2;
     const outerLoop = [];
     const innerLoop = [];
+    const vertexTangents = [];
 
     for (let i = 0; i < totalPts; i++) {
       const prev = centerline[(i - 1 + totalPts) % totalPts];
@@ -295,6 +331,8 @@ export class World {
       const len = Math.hypot(dx, dy) || 1;
       const tx = dx / len;
       const ty = dy / len;
+
+      vertexTangents.push({ tx, ty });
 
       const nx = ty;
       const ny = -tx;
@@ -333,8 +371,10 @@ export class World {
       cum += len;
     }
 
-    const sp = centerline[startIdx % totalPts];
-    const spNext = centerline[(startIdx + 1) % totalPts];
+    const clampedStartIdx = startIdx % totalPts;
+    const startArcPos = centerSegments[clampedStartIdx].startArc;
+    const sp = centerline[clampedStartIdx];
+    const spNext = centerline[(clampedStartIdx + 1) % totalPts];
     const tdx = spNext.x - sp.x;
     const tdy = spNext.y - sp.y;
     const tLen = Math.hypot(tdx, tdy) || 1;
@@ -357,7 +397,9 @@ export class World {
       innerLoop,
       borders,
       centerSegments,
+      vertexTangents,
       totalTrackLength: cum,
+      startArcPos,
       startPose
     };
   }
@@ -447,8 +489,60 @@ export class World {
     this.innerLoop = geom.innerLoop;
     this.borders = geom.borders;
     this.centerSegments = geom.centerSegments;
+    this.vertexTangents = geom.vertexTangents;
     this.totalTrackLength = geom.totalTrackLength;
+    this.startArcPos = geom.startArcPos;
     this.startPose = geom.startPose;
+  }
+
+  /**
+   * Samples a smooth C1-continuous pose { x, y, angle } at wrapped arc-length `arcPos`
+   * and lateral offset `lateralOffset` (negative = outer/right, positive = inner/left).
+   */
+  sampleAtArc(arcPos, lateralOffset = 0) {
+    const segs = this.centerSegments;
+    const n = segs.length;
+    if (n === 0 || this.totalTrackLength <= 0) {
+      return { x: 0, y: 0, angle: 0 };
+    }
+
+    let s = arcPos % this.totalTrackLength;
+    if (s < 0) s += this.totalTrackLength;
+
+    // Binary search for segment containing arc position `s`
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (segs[mid].startArc <= s) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    const seg = segs[lo];
+    const t = clamp((s - seg.startArc) / seg.len, 0, 1);
+
+    const cx = seg.a.x + seg.dx * t;
+    const cy = seg.a.y + seg.dy * t;
+
+    const vt0 = this.vertexTangents[lo];
+    const vt1 = this.vertexTangents[(lo + 1) % n];
+    const rawTx = lerp(vt0.tx, vt1.tx, t);
+    const rawTy = lerp(vt0.ty, vt1.ty, t);
+    const tLen = Math.hypot(rawTx, rawTy) || 1;
+    const tx = rawTx / tLen;
+    const ty = rawTy / tLen;
+
+    const nx = ty;
+    const ny = -tx;
+
+    return {
+      x: cx + nx * lateralOffset,
+      y: cy + ny * lateralOffset,
+      angle: Math.atan2(-tx, -ty)
+    };
   }
 
   #appendLoopSegmentsTo(target, loop) {
@@ -636,14 +730,14 @@ export class World {
   /**
    * Renders the visible coordinate grid, closed-loop track, start line, and obstacles.
    */
-  draw(ctx, camera) {
-    this.#drawGrid(ctx, camera);
-    this.#drawTrack(ctx);
-    this.#drawStartLine(ctx);
-    this.#drawObstacles(ctx);
+  draw(ctx, camera, { isNight = false } = {}) {
+    this.#drawGrid(ctx, camera, isNight);
+    this.#drawTrack(ctx, isNight);
+    this.#drawStartLine(ctx, isNight);
+    this.#drawObstacles(ctx, isNight);
   }
 
-  #drawGrid(ctx, camera) {
+  #drawGrid(ctx, camera, isNight) {
     const { x: camX, y: camY, zoom, viewportWidth, viewportHeight } = camera;
     const halfW = viewportWidth / (2 * zoom);
     const halfH = viewportHeight / (2 * zoom);
@@ -657,7 +751,9 @@ export class World {
     ctx.save();
     ctx.beginPath();
     ctx.lineWidth = 1 / zoom;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    ctx.strokeStyle = isNight
+      ? 'rgba(56, 189, 248, 0.048)'
+      : 'rgba(148, 163, 184, 0.07)';
 
     for (let x = startX; x <= endX; x += step) {
       ctx.moveTo(x, startY);
@@ -670,7 +766,9 @@ export class World {
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.13)';
+    ctx.strokeStyle = isNight
+      ? 'rgba(56, 189, 248, 0.1)'
+      : 'rgba(148, 163, 184, 0.13)';
     if (startX <= 0 && endX >= 0) {
       ctx.moveTo(0, startY);
       ctx.lineTo(0, endY);
@@ -683,29 +781,53 @@ export class World {
     ctx.restore();
   }
 
-  #drawTrack(ctx) {
+  #drawTrack(ctx, isNight) {
     ctx.save();
 
+    // Asphalt surface
     ctx.beginPath();
     this.#traceLoop(ctx, this.outerLoop);
     this.#traceLoop(ctx, this.innerLoop);
-    ctx.fillStyle = '#141b26';
+    ctx.fillStyle = isNight ? '#0a0f1a' : '#141b26';
     ctx.fill('evenodd');
 
+    // Dashed centerline
     ctx.beginPath();
     this.#traceLoop(ctx, this.centerline);
     ctx.setLineDash([16, 18]);
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.strokeStyle = isNight
+      ? 'rgba(56, 189, 248, 0.2)'
+      : 'rgba(148, 163, 184, 0.22)';
     ctx.stroke();
     ctx.setLineDash([]);
 
+    // Subtle multi-pass neon edge glow in Night Mode (no shadowBlur)
+    if (isNight) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'round';
+
+      ctx.beginPath();
+      this.#traceLoop(ctx, this.outerLoop);
+      this.#traceLoop(ctx, this.innerLoop);
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.15)';
+      ctx.stroke();
+
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.26)';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp core border lines
     ctx.beginPath();
     this.#traceLoop(ctx, this.outerLoop);
     this.#traceLoop(ctx, this.innerLoop);
-    ctx.lineWidth = 3;
+    ctx.lineWidth = isNight ? 2.4 : 3;
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = isNight ? '#e0f2fe' : '#cbd5e1';
     ctx.stroke();
 
     ctx.restore();
@@ -720,7 +842,7 @@ export class World {
     ctx.closePath();
   }
 
-  #drawStartLine(ctx) {
+  #drawStartLine(ctx, isNight) {
     const { x, y, angle } = this.startPose;
     const usableW = this.trackWidth - 8;
 
@@ -737,8 +859,10 @@ export class World {
       for (let c = 0; c < cols; c++) {
         ctx.fillStyle =
           (r + c) % 2 === 0
-            ? 'rgba(248, 250, 252, 0.78)'
-            : 'rgba(30, 41, 59, 0.85)';
+            ? isNight
+              ? 'rgba(224, 242, 254, 0.82)'
+              : 'rgba(248, 250, 252, 0.78)'
+            : 'rgba(15, 23, 42, 0.88)';
         ctx.fillRect(
           -usableW / 2 + c * cellW,
           -cellH + r * cellH,
@@ -753,13 +877,15 @@ export class World {
     ctx.lineTo(0, -34);
     ctx.lineTo(10, -24);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.strokeStyle = isNight
+      ? 'rgba(56, 189, 248, 0.65)'
+      : 'rgba(56, 189, 248, 0.45)';
     ctx.stroke();
 
     ctx.restore();
   }
 
-  #drawObstacles(ctx) {
+  #drawObstacles(ctx, isNight) {
     if (this.obstacles.length === 0) return;
 
     ctx.save();
@@ -774,12 +900,118 @@ export class World {
       }
       ctx.closePath();
 
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.24)';
+      ctx.fillStyle = isNight
+        ? 'rgba(244, 63, 94, 0.36)'
+        : 'rgba(244, 63, 94, 0.24)';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#fb7185';
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /**
+   * Renders a compact Minimap of the active closed-loop track, NPC traffic, and leader car.
+   */
+  drawMinimap(
+    ctx,
+    width,
+    height,
+    {
+      leaderCar = null,
+      rivalCar = null,
+      trafficCars = [],
+      isManual = false,
+      isNight = false
+    } = {}
+  ) {
+    ctx.clearRect(0, 0, width, height);
+    if (this.outerLoop.length === 0) return;
+
+    if (isNight) {
+      ctx.fillStyle = '#060a13';
+      ctx.beginPath();
+      ctx.roundRect(2, 2, width - 4, height - 4, 6);
+      ctx.fill();
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < this.outerLoop.length; i++) {
+      const p = this.outerLoop[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+
+    const pad = 12;
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+    const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY);
+    const midX = (minX + maxX) * 0.5;
+    const midY = (minY + maxY) * 0.5;
+    const toMiniX = (wx) => width * 0.5 + (wx - midX) * scale;
+    const toMiniY = (wy) => height * 0.5 + (wy - midY) * scale;
+
+    ctx.beginPath();
+    ctx.moveTo(toMiniX(this.centerline[0].x), toMiniY(this.centerline[0].y));
+    for (let i = 1; i < this.centerline.length; i++) {
+      ctx.lineTo(toMiniX(this.centerline[i].x), toMiniY(this.centerline[i].y));
+    }
+    ctx.closePath();
+    ctx.lineWidth = Math.max(3.5, this.trackWidth * scale);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isNight ? '#111a2b' : '#243044';
+    ctx.stroke();
+
+    ctx.lineWidth = isNight ? 1.5 : 1.2;
+    ctx.strokeStyle = isNight
+      ? 'rgba(56, 189, 248, 0.62)'
+      : 'rgba(56, 189, 248, 0.4)';
+    ctx.stroke();
+
+    ctx.fillStyle = isNight ? '#cbd5e1' : '#94a3b8';
+    for (let i = 0; i < trafficCars.length; i++) {
+      const npc = trafficCars[i];
+      ctx.beginPath();
+      ctx.arc(toMiniX(npc.x), toMiniY(npc.y), 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (rivalCar) {
+      const rx = toMiniX(rivalCar.x);
+      const ry = toMiniY(rivalCar.y);
+      ctx.beginPath();
+      ctx.arc(rx, ry, 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.32)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+    }
+
+    if (leaderCar) {
+      const lx = toMiniX(leaderCar.x);
+      const ly = toMiniY(leaderCar.y);
+      const dotColor = rivalCar ? '#38bdf8' : isManual ? '#34d399' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(lx, ly, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle =
+        !rivalCar && isManual
+          ? 'rgba(52, 211, 153, 0.3)'
+          : 'rgba(56, 189, 248, 0.34)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2.9, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+    }
   }
 }
