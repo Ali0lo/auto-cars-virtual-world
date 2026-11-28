@@ -2,7 +2,8 @@ import { lerp, getIntersection, boundsOverlap } from './utils.js';
 
 /**
  * Wide-angle 9-ray distance sensor (165 deg spread, 280px range).
- * Detects upcoming corners early, plus lateral clearance to track borders and obstacles.
+ * Detects track/curb borders, static obstacles, moving NPC traffic cars,
+ * and directional red/late-yellow intersection stop-lines.
  */
 export class Sensor {
   constructor(
@@ -21,14 +22,29 @@ export class Sensor {
     this.values = new Array(rayCount).fill(0);
   }
 
-  update(trackBorders, obstacles) {
+  update(trackBorders, obstacles, trafficCars = [], stopLines = []) {
     this.#castRays();
     this.readings.length = this.rayCount;
 
+    // Precompute car forward vector once for directional stop-line filtering
+    const carFx = -Math.sin(this.car.angle);
+    const carFy = -Math.cos(this.car.angle);
+    const carX = this.car.x;
+    const carY = this.car.y;
+
     for (let i = 0; i < this.rayCount; i++) {
-      const reading = this.#getReading(this.rays[i], trackBorders, obstacles);
+      const reading = this.#getReading(
+        this.rays[i],
+        trackBorders,
+        obstacles,
+        trafficCars,
+        stopLines,
+        carX,
+        carY,
+        carFx,
+        carFy
+      );
       this.readings[i] = reading;
-      // Normalized [0, 1]: 0 = clear to max range, approaching 1 as wall/obstacle nears
       this.values[i] = reading ? 1 - reading.offset : 0;
     }
   }
@@ -58,11 +74,21 @@ export class Sensor {
     }
   }
 
-  #getReading(ray, trackBorders, obstacles) {
+  #getReading(
+    ray,
+    trackBorders,
+    obstacles,
+    trafficCars,
+    stopLines,
+    carX,
+    carY,
+    carFx,
+    carFy
+  ) {
     let minHit = null;
     const { start, end, bounds } = ray;
 
-    // Check track border segments (with AABB fast-reject)
+    // 1. Track/City curb border segments (AABB pre-filtered)
     for (let i = 0; i < trackBorders.length; i++) {
       const seg = trackBorders[i];
       if (!boundsOverlap(bounds, seg.bounds)) continue;
@@ -73,7 +99,7 @@ export class Sensor {
       }
     }
 
-    // Check static rectangular obstacles
+    // 2. Static rectangular obstacles
     for (let i = 0; i < obstacles.length; i++) {
       const obs = obstacles[i];
       if (!boundsOverlap(bounds, obs.bounds)) continue;
@@ -84,6 +110,37 @@ export class Sensor {
         if (hit && (!minHit || hit.offset < minHit.offset)) {
           minHit = hit;
         }
+      }
+    }
+
+    // 3. Moving NPC traffic car polygons
+    for (let i = 0; i < trafficCars.length; i++) {
+      const npc = trafficCars[i];
+      if (!boundsOverlap(bounds, npc.bounds)) continue;
+
+      const segs = npc.segments;
+      for (let j = 0; j < segs.length; j++) {
+        const hit = getIntersection(start, end, segs[j].p1, segs[j].p2);
+        if (hit && (!minHit || hit.offset < minHit.offset)) {
+          minHit = hit;
+        }
+      }
+    }
+
+    // 4. Directional active red / late-yellow stop-lines:
+    // Only visible to cars approaching in matching direction & still upstream of the stop-line
+    for (let i = 0; i < stopLines.length; i++) {
+      const sl = stopLines[i];
+      if (!boundsOverlap(bounds, sl.bounds)) continue;
+      if (carFx * sl.nx + carFy * sl.ny < 0.45) continue;
+
+      const signedDist = sl.lineCoord - (carX * sl.nx + carY * sl.ny);
+      if (signedDist < 0) continue;
+
+      const hit = getIntersection(start, end, sl.p1, sl.p2);
+      if (hit && (!minHit || hit.offset < minHit.offset)) {
+        hit.isStopLine = true;
+        minHit = hit;
       }
     }
 
@@ -101,15 +158,19 @@ export class Sensor {
       const hit = this.readings[i];
       const endPoint = hit || ray.end;
 
-      // Active visible ray segment
       ctx.beginPath();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = hit ? 'rgba(56, 189, 248, 0.85)' : 'rgba(56, 189, 248, 0.32)';
+      if (hit && hit.isStopLine) {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.88)';
+      } else {
+        ctx.strokeStyle = hit
+          ? 'rgba(56, 189, 248, 0.85)'
+          : 'rgba(56, 189, 248, 0.32)';
+      }
       ctx.moveTo(ray.start.x, ray.start.y);
       ctx.lineTo(endPoint.x, endPoint.y);
       ctx.stroke();
 
-      // Occluded ray tail beyond intersection
       if (hit) {
         ctx.beginPath();
         ctx.lineWidth = 1.1;
@@ -118,9 +179,8 @@ export class Sensor {
         ctx.lineTo(endPoint.x, endPoint.y);
         ctx.stroke();
 
-        // Contact indicator dot
         ctx.beginPath();
-        ctx.fillStyle = '#fb7185';
+        ctx.fillStyle = hit.isStopLine ? '#fbbf24' : '#fb7185';
         ctx.arc(endPoint.x, endPoint.y, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }

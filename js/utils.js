@@ -176,3 +176,83 @@ export function pointInPolygon(point, poly) {
   }
   return inside;
 }
+
+/**
+ * Creates an offscreen canvas of `width x height` if supported by the runtime
+ * (returns null safely in headless Node test environments without DOM canvas).
+ */
+function createBufferCanvas(width, height) {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    return new OffscreenCanvas(width, height);
+  }
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const c = document.createElement('canvas');
+    if (c && typeof c.getContext === 'function') {
+      c.width = width;
+      c.height = height;
+      return c;
+    }
+  }
+  return null;
+}
+
+/**
+ * Pre-renders a soft circular radial glow sprite once at startup so Night Mode
+ * streetlamps and brake lights can be blitted via `drawImage()` with zero `shadowBlur`.
+ */
+export function createRadialGlowSprite(size, stops) {
+  const buf = createBufferCanvas(size, size);
+  if (!buf) return null;
+  const gCtx = buf.getContext('2d');
+  if (!gCtx || typeof gCtx.createRadialGradient !== 'function') return null;
+
+  const half = size * 0.5;
+  const grad = gCtx.createRadialGradient(half, half, 0, half, half, half);
+  for (let i = 0; i < stops.length; i++) {
+    grad.addColorStop(stops[i][0], stops[i][1]);
+  }
+  gCtx.fillStyle = grad;
+  gCtx.fillRect(0, 0, size, size);
+  return buf;
+}
+
+/**
+ * Pre-renders a dual-beam tapered forward headlight cone sprite once at startup
+ * (`width x length` px, car bumper at bottom edge y = length, beams projecting toward y = 0).
+ */
+export function createHeadlightBeamSprite({
+  width = 96,
+  length = 132,
+  beamSpacing = 16,
+  nearColor = 'rgba(240, 249, 255, 0.42)',
+  midColor = 'rgba(186, 230, 253, 0.16)',
+  farColor = 'rgba(56, 189, 248, 0)'
+} = {}) {
+  const buf = createBufferCanvas(width, length);
+  if (!buf) return null;
+  const gCtx = buf.getContext('2d');
+  if (!gCtx || typeof gCtx.createLinearGradient !== 'function') return null;
+
+  const cx = width * 0.5;
+  const grad = gCtx.createLinearGradient(cx, length, cx, 0);
+  grad.addColorStop(0, nearColor);
+  grad.addColorStop(0.45, midColor);
+  grad.addColorStop(1, farColor);
+
+  gCtx.fillStyle = grad;
+
+  // Left and right overlapping tapered light cones
+  const offsets = [-beamSpacing * 0.5, beamSpacing * 0.5];
+  for (let i = 0; i < offsets.length; i++) {
+    const bx = cx + offsets[i];
+    gCtx.beginPath();
+    gCtx.moveTo(bx - 3.2, length);
+    gCtx.lineTo(bx - width * 0.34, 0);
+    gCtx.lineTo(bx + width * 0.34, 0);
+    gCtx.lineTo(bx + 3.2, length);
+    gCtx.closePath();
+    gCtx.fill();
+  }
+
+  return buf;
+}
