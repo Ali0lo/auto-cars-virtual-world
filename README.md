@@ -1,31 +1,27 @@
 # AutoSim 2D — Autonomous Car Neuroevolution Simulation
 
-A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla JavaScript (ES6 Modules)** and **HTML5 Canvas**. Watch a population of self-driving cars evolve from scratch across procedural closed-loop circuits using raycast sensors, a continuous `[10, 8, 2]` feedforward neural network, pure-mutation neuroevolution with adaptive plateau escape, mastery-based curriculum rotation, and a live neural network visualizer.
+A fast, zero-dependency 2D autonomous driving simulation and racing sandbox built with **Vanilla JavaScript (ES6 Modules)** and **HTML5 Canvas**. Train self-driving cars across **Procedural Circuits** and a **2.5D Top-Down City Map**, toggle **Day / Night** lighting and working **Traffic Lights**, weave through moving **NPC Traffic**, and race head-to-head against your best trained AI in **Race AI Mode**.
 
 ---
 
 ## Features
 
-- **Procedural Closed-Loop Track Generator & Mastery Curriculum:**
-  - **Seeded PRNG (`mulberry32`):** Generates reproducible closed-loop Catmull-Rom circuits (`Track #4821`) from 10–14 radial control points in randomized clockwise/counter-clockwise directions, mixing straights, sweeping turns, and chicanes.
-  - **Strict Geometric Validation:** Automatically verifies zero inner/outer border self-intersections, zero border crossings, and minimum non-local lane clearance before accepting a loop, while keeping the hand-crafted `Default` circuit one click away.
-  - **1-Lap Mastery Auto-Rotate:** Switching tracks preserves all evolved neural networks and generation count. Enabling **Auto-Rotate (1-Lap Mastery)** transfers the evolved brains to a brand-new unseen random circuit as soon as the leading car completes **1 full lap**.
-  - **Interactive Obstacles:** Click anywhere on the road to place or remove static rectangular obstacles in real time.
+- **Human vs. AI Race Mode:**
+  - Go wheel-to-wheel (`WASD` / `Arrow` keys) against your saved `localStorage` champion or current session's best evolved `[10, 8, 2]` AI brain (with a pre-tuned baseline rival fallback) on any Track or City circuit, Day or Night.
+  - Includes a `3 — 2 — 1 — GO!` standing-start countdown, a live top-center **Race HUD Bar** (lap counter, race timer, best lap split, and live signed meter gap `1st · +14.2m` / `2nd · -8.5m`), a `1.5s` crash respawn penalty with brief traffic ghost shield, dual cyan/amber Radar Minimap dots, live Rival Brain visualization, and a checkered-flag finish banner with instant **Rematch**.
 
-- **Continuous `[10, 8, 2]` Neural Network & Simplified AI Speed Control:**
-  - **10 Inputs:** 9 forward/peripheral distance rays (`165°` spread, `280px` range) + normalized vehicle speed (`SPD`).
-  - **8 Hidden Neurons:** Smooth `tanh` activation layer.
-  - **2 Continuous Outputs:** Continuous target-speed throttle mapped to `[0.15, 1.0]` (`THR`, from slow cornering speed to full straightaway throttle with no reverse stalling in AI mode) and proportional steering (`STR` in `[-1, 1]`). Full reverse remains enabled in Manual Drive mode.
+- **Dual World Modes (`Track` | `City`) & Intersection Traffic Signals:**
+  - **City Map Mode (`js/city.js`):** A 5×5 two-lane urban street grid enclosing 16 stylized city blocks with rounded sidewalk curbs, solid double-yellow centerlines, dashed white lane dividers, zebra crosswalks, 2.5D architectural buildings, 3 green parks, and a painted parking lot.
+  - **Working R/Y/G Traffic Lights:** Staggered North–South and East–West intersection signals (`Green` → `Yellow` → `All-Red` clearance) with corner signal heads, painted/lit approach stop-lines, Night Mode asphalt glows, NPC stopping/queuing, directional AI stop-line raycasting, red-light violation enforcement, and paused stagnation timers while waiting at red lights.
+  - **Procedural Track Mode (`js/world.js`):** Seeded Mulberry32 Catmull-Rom closed-loop track generator with strict geometric validation and **1-Lap Mastery Auto-Rotate** curriculum training.
 
-- **Pure-Mutation Neuroevolution & Adaptive Plateau Escape:**
-  - **Top-4 Asexual Cloning (No Destructive Crossover):** Preserves hidden-layer feature alignment by keeping the top 2 brains untouched (`0%` mutation) and cloning offspring from the top 4 performers (weighted toward `#1` and `#2`): `50%` low-noise fine-tuners (`sigma 0.05–0.12`), `35%` medium-noise explorers (`sigma 0.20–0.35`), and `13%` fresh random networks.
-  - **Adaptive Plateau Escape:** Tracks consecutive stagnant generations; if `All-Time Best` isn't beaten for 5 generations, automatically boosts mutation `sigma` by `1.8x`, expands the explorer share, and displays a `Boosted Mutation` badge in the HUD until a new record is set.
-  - **Shaped Fitness & Stagnation Auto-Advance:** Driven by max unwrapped centerline progress, plus compact tie-breakers for speed, centerline adherence, and tangent alignment, with automatic retirement of stalled cars (`< 2.0m` progress over `2.5s`).
+- **Day / Night Lighting, Moving NPC Traffic & Radar Minimap:**
+  - **Day / Night Mode:** Toggle dynamically between crisp daylight and atmospheric Night Mode featuring 128 pre-baked warm-amber streetlamp pools, deterministic lit building facade windows, commercial neon rooftop trim, pulsing helipad beacons, neon track borders, and high-contrast vehicle headlight cones (using pre-baked offscreen sprites with zero `ctx.shadowBlur`).
+  - **Spline-Following NPCs (`js/traffic.js`):** Spawns `2`–`12` configurable NPC sedans that obey signals, queue cleanly, and award `+32m` fitness bonuses per clean AI overtake.
 
-- **Real-Time Neural Network Visualizer (`#brain-panel`):**
-  - HiDPI (`devicePixelRatio`-scaled) bottom-right overlay rendering the leading car's `[10, 8, 2]` network at 60 FPS without per-frame array allocations.
-  - Color-coded weights and bias rings (cyan/emerald positive, coral/red negative), live node activation glow, input labels (`R1`–`R9`, `SPD`), and signed output readouts (`THR`, `STR`).
-  - Collapsible via the HUD **Show Brain** toggle and dims automatically with a `Manual Override` badge in Manual Drive mode.
+- **Continuous `[10, 8, 2]` Neural Network & Pure-Mutation GA:**
+  - **Topology:** 9 sensor rays (`165°` spread, `280px` range) + normalized speed (`SPD`) → 8 `tanh` hidden neurons → continuous speed/full-stop braking (`THR`) and proportional steering (`STR`), rendered live at 60 FPS in the bottom-right **Brain Visualizer**.
+  - **Top-4 Pure Cloning + Adaptive Plateau Escape:** Preserves top 2 elites (`0%` mutation), breeds fine-tuners (`50%`) and explorers (`35%`) via Gaussian perturbation alongside `13%` fresh random networks, and boosts mutation `sigma` by `1.8x` after 5 stagnant generations.
 
 ---
 
@@ -33,17 +29,19 @@ A fast, zero-dependency 2D autonomous driving simulation built with **Vanilla Ja
 
 ```text
 auto-cars-virtual-world/
-├── index.html          # Fullscreen simulation canvas, top-right HUD, and bottom-right brain overlay
-├── style.css           # Minimalist dark-glass UI styling and non-overlapping viewport layout
+├── index.html          # Viewport canvas, Race HUD bar, Minimap, Control HUD & Brain Visualizer
+├── style.css           # Dark-glass UI, Day/Night themes, Race countdown/finish overlays & layout
 ├── README.md           # Project documentation
 └── js/
-    ├── main.js         # 60 FPS loop, pure-mutation GA, adaptive boost, 1-lap mastery & HUD bindings
-    ├── world.js        # Default + procedural Mulberry32 Catmull-Rom track generator, laps & obstacles
-    ├── car.js          # Continuous [0.15, 1.0] AI speed control, manual reverse, hitboxes & fitness
-    ├── sensor.js       # 9-ray 165° raycasting distance sensor with AABB segment fast-rejection
+    ├── main.js         # 60 FPS loop, AI Evolution / Manual / Race AI flows, GA & HUD bindings
+    ├── city.js         # 5x5 2.5D CityWorld, R/Y/G traffic light controller, streetlamps & minimap
+    ├── world.js        # Default + procedural Mulberry32 Catmull-Rom track generator & minimap
+    ├── traffic.js      # Moving NPC TrafficCar & TrafficManager with signal queuing & night beams
+    ├── car.js          # Vehicle physics, full-stop braking, rival styling, respawn & fitness
+    ├── sensor.js       # 9-ray 165° raycasting sensor detecting curbs, obstacles, NPCs & stop-lines
     ├── network.js      # Continuous [10, 8, 2] tanh neural network, cloning & Gaussian mutation
     ├── visualizer.js   # HiDPI real-time [10, 8, 2] neural network graph renderer
-    └── utils.js        # Math helpers (lerp, clamp, Mulberry32 PRNG, Gaussian, polygon intersections)
+    └── utils.js        # Math helpers, Mulberry32 PRNG, intersections & pre-baked glow sprites
 ```
 
 ---
@@ -68,13 +66,14 @@ Then open **http://localhost:8000** in your browser.
 
 | Input / Control | Action |
 | :--- | :--- |
-| **Left Click on Track** | Place a static rectangular obstacle (click an existing obstacle to remove it) |
-| **Mouse Wheel** | Zoom viewport camera in / out (`0.3x` – `2.4x`) |
-| **New Track / Default** | Generate a fresh seeded procedural circuit or restore Default while preserving brains |
-| **Auto-Rotate (1-Lap Mastery)** | Automatically transfer evolved brains to a new random track after 1 completed lap |
-| **AI Evolution / Manual Drive** | Switch between autonomous neuroevolution and manual keyboard driving |
-| **`W A S D` / `Arrow Keys`** | Throttle, brake/reverse, and steer in Manual Drive mode (`R` resets car) |
-| **Mutation Scale / Population** | Adjust Gaussian mutation intensity and AI population size (`10` – `120`) |
+| **`Track` / `City`** | Switch between closed-loop race circuits and the 5×5 City Map |
+| **`Day` / `Night`** | Toggle daylight vs Night Mode (streetlamps, headlight beams, neon & lit windows) |
+| **`AI Evolution` / `Manual Drive` / `Race AI`** | Evolve 50+ AI cars, free-roam manually, or race head-to-head against your AI |
+| **`W A S D` / `Arrow Keys`** | Drive in Manual Drive or Race AI mode (`R` resets car / restarts race) |
+| **Target Race Laps (`1` / `2` / `3`)** | Configure race distance in Race AI mode |
+| **Traffic Lights (City Mode)** | Toggle intersection R/Y/G traffic signals and directional stop-lines |
+| **NPC Traffic / Count** | Toggle moving NPC traffic on/off and set count (`2` – `12`, default `6`) |
+| **New Track / Default** | Generate a fresh seeded procedural circuit or restore Default in Track Mode |
 | **Simulation Speed (`1x`/`2x`/`5x`)** | Step physics multiple times per frame while keeping 60 FPS rendering |
-| **Sensors / Show Brain** | Toggle leading car raycast lines and the bottom-right `[10, 8, 2]` visualizer |
+| **Sensors / Show Brain** | Toggle sensor raycast lines and the bottom-right `[10, 8, 2]` visualizer |
 | **Save / Discard Brain** | Persist or clear the champion neural network in `localStorage` |
