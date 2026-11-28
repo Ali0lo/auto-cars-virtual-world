@@ -16,7 +16,10 @@
         <span class="status-dot" id="modeDot"></span>
         <h1>AutoSim 2D</h1>
       </div>
-      <span class="brain-badge" id="brainStatusBadge">Random Init</span>
+      <div class="header-badges">
+        <span class="boost-badge" id="boostMutationBadge" hidden>Boosted Mutation</span>
+        <span class="brain-badge" id="brainStatusBadge">Random Init</span>
+      </div>
     </header>
 
     <!-- Mode Toggle: AI Evolution vs Manual Override -->
@@ -49,7 +52,7 @@
       </div>
     </section>
 
-    <!-- Procedural Track Generator & Auto-Rotate Controls -->
+    <!-- Procedural Track Generator & Mastery Auto-Rotate Controls -->
     <section class="track-section" aria-label="Track Generator Controls">
       <div class="track-meta-row">
         <span class="track-seed-readout" id="statTrackSeed">Track: Default</span>
@@ -66,7 +69,7 @@
       </div>
 
       <label class="toggle-row" for="chkAutoRotate" id="rowAutoRotate">
-        <span>Auto-Rotate Track</span>
+        <span>Auto-Rotate (1-Lap Mastery)</span>
         <input type="checkbox" id="chkAutoRotate" />
         <span class="toggle-switch"></span>
       </label>

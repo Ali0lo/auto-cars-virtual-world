@@ -56,7 +56,7 @@ export function getIntersection(A, B, C, D) {
   const sX = D.x - C.x;
   const sY = D.y - C.y;
 
-  const bottom = rY * sX - rX * sY;
+  const bottom = sY * rX - sX * rY;
   if (Math.abs(bottom) < 1e-9) {
     return null;
   }

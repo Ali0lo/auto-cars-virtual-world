@@ -1,4 +1,6 @@
-import { lerp, clamp, gaussianRandom } from './utils.js';
+import { clamp, gaussianRandom } from './utils.js';
+
+const WEIGHT_LIMIT = 1.8;
 
 /**
  * Single dense layer in the feedforward neural network using smooth tanh activation.
@@ -24,7 +26,7 @@ export class Level {
       }
     }
     for (let i = 0; i < level.biases.length; i++) {
-      level.biases[i] = (Math.random() * 2 - 1) * 0.6;
+      level.biases[i] = (Math.random() * 2 - 1) * 0.5;
     }
   }
 
@@ -50,8 +52,9 @@ export class Level {
  * Lightweight continuous feedforward neural network:
  * Default topology: [10 inputs (9 rays + normalized speed), 8 hidden neurons, 2 outputs (throttle, steer)]
  *
- * Exposes zero-allocation live activation references (`inputs`, `hidden`, `outputs`)
- * updated in-place on every `feedForward()` pass for 60 FPS visualization.
+ * Uses pure asexual cloning + Gaussian mutation (no destructive multi-parent weight crossover)
+ * so hidden-layer feature detectors stay aligned across generations.
+ * Exposes zero-allocation live activation references (`inputs`, `hidden`, `outputs`) for 60 FPS rendering.
  */
 export class NeuralNetwork {
   constructor(neuronCounts = [10, 8, 2]) {
@@ -135,52 +138,15 @@ export class NeuralNetwork {
   }
 
   /**
-   * Produces a child network by crossing weights and biases from two parent brains.
-   * Mixes uniform gene selection with occasional arithmetic blending.
+   * Mutates biases and weights in-place via additive Gaussian noise N(0, sigma).
+   * Low sigma preserves working sub-circuits via selective parameter perturbation;
+   * higher sigma widens exploration and adds occasional weight resets to escape plateaus.
    */
-  static crossover(parentA, parentB) {
-    const child = NeuralNetwork.clone(parentA);
+  static mutate(network, sigma = 0.1) {
+    if (sigma <= 0) return;
 
-    for (let l = 0; l < child.levels.length; l++) {
-      const lvlChild = child.levels[l];
-      const lvlA = parentA.levels[l];
-      const lvlB = parentB.levels[l];
-
-      for (let j = 0; j < lvlChild.biases.length; j++) {
-        const bA = lvlA.biases[j];
-        const bB = lvlB.biases[j];
-        if (Math.random() < 0.25) {
-          lvlChild.biases[j] = lerp(bA, bB, Math.random());
-        } else {
-          lvlChild.biases[j] = Math.random() < 0.5 ? bA : bB;
-        }
-      }
-
-      for (let i = 0; i < lvlChild.weights.length; i++) {
-        for (let j = 0; j < lvlChild.weights[i].length; j++) {
-          const wA = lvlA.weights[i][j];
-          const wB = lvlB.weights[i][j];
-          if (Math.random() < 0.25) {
-            lvlChild.weights[i][j] = lerp(wA, wB, Math.random());
-          } else {
-            lvlChild.weights[i][j] = Math.random() < 0.5 ? wA : wB;
-          }
-        }
-      }
-    }
-
-    return child;
-  }
-
-  /**
-   * Mutates biases and weights in-place using additive Gaussian noise clamped to [-1, 1],
-   * alongside occasional full weight resets to escape local minima.
-   */
-  static mutate(network, amount = 0.15) {
-    if (amount <= 0) return;
-
-    const resetChance = clamp(amount * 0.06, 0.002, 0.05);
-    const perturbChance = 0.85;
+    const perturbChance = clamp(0.38 + sigma * 0.9, 0.35, 0.88);
+    const resetChance = sigma >= 0.18 ? clamp(sigma * 0.045, 0.005, 0.04) : 0.002;
 
     for (let l = 0; l < network.levels.length; l++) {
       const level = network.levels[l];
@@ -188,12 +154,12 @@ export class NeuralNetwork {
       for (let i = 0; i < level.biases.length; i++) {
         const r = Math.random();
         if (r < resetChance) {
-          level.biases[i] = Math.random() * 2 - 1;
+          level.biases[i] = (Math.random() * 2 - 1) * 0.8;
         } else if (r < resetChance + perturbChance) {
           level.biases[i] = clamp(
-            level.biases[i] + gaussianRandom() * amount,
-            -1,
-            1
+            level.biases[i] + gaussianRandom() * sigma,
+            -WEIGHT_LIMIT,
+            WEIGHT_LIMIT
           );
         }
       }
@@ -205,9 +171,9 @@ export class NeuralNetwork {
             level.weights[i][j] = Math.random() * 2 - 1;
           } else if (r < resetChance + perturbChance) {
             level.weights[i][j] = clamp(
-              level.weights[i][j] + gaussianRandom() * amount,
-              -1,
-              1
+              level.weights[i][j] + gaussianRandom() * sigma,
+              -WEIGHT_LIMIT,
+              WEIGHT_LIMIT
             );
           }
         }

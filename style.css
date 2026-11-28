@@ -104,6 +104,26 @@ body {
   color: var(--text-primary);
 }
 
+.header-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.boost-badge {
+  font-size: 0.63rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+}
+
+.boost-badge[hidden] {
+  display: none;
+}
+
 .brain-badge {
   font-size: 0.66rem;
   font-weight: 500;

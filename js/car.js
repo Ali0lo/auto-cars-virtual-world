@@ -1,6 +1,7 @@
 import { Sensor } from './sensor.js';
 import { NeuralNetwork } from './network.js';
 import {
+  lerp,
   clamp,
   normalizeAngle,
   getPolyBounds,
@@ -96,7 +97,7 @@ class Controls {
 }
 
 /**
- * 2D Vehicle with continuous throttle/steering physics, polygon hitbox collision,
+ * 2D Vehicle with continuous speed/steering physics, polygon hitbox collision,
  * 9-ray wide-angle sensors + speed input, stagnation detection, and shaped fitness.
  */
 export class Car {
@@ -109,15 +110,17 @@ export class Car {
 
     // Physics parameters
     this.speed = 0;
-    this.acceleration = 0.22;
+    this.acceleration = 0.24;
     this.brakePower = 0.34;
     this.maxSpeed = 4.4;
     this.maxReverseSpeed = -1.8;
     this.friction = 0.055;
-    this.maxSteerRate = 0.046;
+    this.maxSteerRate = 0.048;
 
-    // Continuous resolved control signals in [-1, 1]
-    this.throttle = 0;
+    // Continuous resolved control signals:
+    // AI mode: throttle in [0.15, 1.0] (target speed fraction, no reverse), steer in [-1, 1]
+    // Manual mode: throttle in [-1, 1] (with full reverse), steer in [-1, 1]
+    this.throttle = controlType === 'AI' ? 0.55 : 0;
     this.steer = 0;
     this.isElite = false;
 
@@ -160,7 +163,7 @@ export class Car {
   update(world) {
     if (this.damaged) return;
 
-    // Resolve manual keyboard controls into continuous [-1, 1] throttle & steer
+    // Resolve manual keyboard controls into [-1, 1] throttle (with full reverse) & steer
     if (!this.useBrain) {
       this.throttle = (this.controls.forward ? 1 : 0) - (this.controls.reverse ? 1 : 0);
       this.steer = (this.controls.right ? 1 : 0) - (this.controls.left ? 1 : 0);
@@ -233,15 +236,16 @@ export class Car {
         }
         this._nnInputs[this.sensor.rayCount] = clamp(
           this.speed / this.maxSpeed,
-          -1,
+          0,
           1
         );
 
         const outputs = NeuralNetwork.feedForward(this._nnInputs, this.brain);
-        // Continuous throttle (+0.25 forward cruise bias so neutral brains move forward,
-        // while negative values coast or brake smoothly before sharp turns)
-        this.throttle = clamp(outputs[0] + 0.25, -1, 1);
-        // Continuous steering: -1 = full left, +1 = full right (no Left+Right lockout)
+        // Map tanh output [-1, 1] -> [0.15, 1.0]: continuous forward speed control
+        // from slow cornering (15% maxSpeed) to full straightaway throttle (100%), no reverse
+        const tNorm = clamp((outputs[0] + 1) * 0.5, 0, 1);
+        this.throttle = lerp(0.15, 1.0, tNorm);
+        // Continuous steering: -1 = full left, +1 = full right
         this.steer = clamp(outputs[1], -1, 1);
       }
     }
@@ -252,7 +256,6 @@ export class Car {
       return this.bestDistance;
     }
 
-    // Scale tie-breakers smoothly so cars near the start line can't farm bonuses
     const gate = clamp(this.bestDistance / 140, 0, 1);
     const avgSpeedRatio =
       this.ticksAlive > 0 ? this.forwardSpeedSum / (this.ticksAlive * this.maxSpeed) : 0;
@@ -261,9 +264,10 @@ export class Car {
     const wallHugRatio =
       this.ticksAlive > 0 ? this.wallHugTicks / this.ticksAlive : 0;
 
-    const speedBonus = avgSpeedRatio * 18 * gate;
-    const centerBonus = (avgCenterQuality * 28 - wallHugRatio * 38) * gate;
-    const alignmentBonus = this.bestHeadingAlignment * 16 * gate;
+    // Keep tie-breakers compact so meaningful forward track progress always dominates
+    const speedBonus = avgSpeedRatio * 14 * gate;
+    const centerBonus = (avgCenterQuality * 22 - wallHugRatio * 28) * gate;
+    const alignmentBonus = this.bestHeadingAlignment * 12 * gate;
 
     return Math.max(
       0,
@@ -272,42 +276,51 @@ export class Car {
   }
 
   #move() {
-    // Continuous throttle & proportional braking
-    if (this.throttle > 0.02) {
-      if (this.speed < 0) {
-        this.speed += this.brakePower * this.throttle;
-      } else {
-        this.speed += this.acceleration * this.throttle;
+    if (this.useBrain) {
+      // Continuous forward target-speed regulation in [0.15 * maxSpeed, 1.0 * maxSpeed]
+      const targetSpeed = clamp(this.throttle, 0.15, 1.0) * this.maxSpeed;
+      if (this.speed < targetSpeed) {
+        this.speed = Math.min(
+          targetSpeed,
+          this.speed + this.acceleration * Math.max(0.4, this.throttle)
+        );
+      } else if (this.speed > targetSpeed) {
+        this.speed = Math.max(targetSpeed, this.speed - this.brakePower * 0.85);
       }
-    } else if (this.throttle < -0.05) {
-      const brakeIntensity = -this.throttle;
-      if (this.speed > 0.05) {
-        // Smooth braking into corners
-        this.speed -= this.brakePower * brakeIntensity;
-      } else if (!this.useBrain || brakeIntensity > 0.65) {
-        // Allow full manual reverse; gate AI reverse to strong negative signals
-        this.speed -= this.acceleration * 0.75 * brakeIntensity;
+    } else {
+      // Manual Drive Mode: full throttle, braking, coasting friction, and reverse gear
+      if (this.throttle > 0.02) {
+        if (this.speed < 0) {
+          this.speed += this.brakePower * this.throttle;
+        } else {
+          this.speed += this.acceleration * this.throttle;
+        }
+      } else if (this.throttle < -0.02) {
+        const revIntensity = -this.throttle;
+        if (this.speed > 0.05) {
+          this.speed -= this.brakePower * revIntensity;
+        } else {
+          this.speed -= this.acceleration * 0.75 * revIntensity;
+        }
       }
-    }
 
-    // Clamp longitudinal speed
-    this.speed = clamp(this.speed, this.maxReverseSpeed, this.maxSpeed);
+      this.speed = clamp(this.speed, this.maxReverseSpeed, this.maxSpeed);
 
-    // Rolling friction
-    if (Math.abs(this.speed) < this.friction) {
-      this.speed = 0;
-    } else if (this.speed > 0) {
-      this.speed -= this.friction;
-    } else if (this.speed < 0) {
-      this.speed += this.friction;
+      if (Math.abs(this.speed) < this.friction) {
+        this.speed = 0;
+      } else if (this.speed > 0) {
+        this.speed -= this.friction;
+      } else if (this.speed < 0) {
+        this.speed += this.friction;
+      }
     }
 
     // Continuous speed-dependent steering
     if (this.speed !== 0 && Math.abs(this.steer) > 1e-3) {
       const flip = this.speed > 0 ? 1 : -1;
       const absSpeed = Math.abs(this.speed);
-      const lowSpeedFactor = Math.min(1, absSpeed / 1.2);
-      const highSpeedDamping = 1 - 0.16 * (absSpeed / this.maxSpeed);
+      const lowSpeedFactor = Math.min(1, absSpeed / 1.1);
+      const highSpeedDamping = 1 - 0.15 * (absSpeed / this.maxSpeed);
       const steerRate = this.maxSteerRate * lowSpeedFactor * highSpeedDamping * flip;
 
       // steer < 0 turns left (+angle), steer > 0 turns right (-angle)
@@ -371,7 +384,6 @@ export class Car {
     const hw = w / 2;
     const hh = h / 2;
 
-    // Subtle wheel accents for the leading / manual car
     if (isLeader) {
       ctx.fillStyle = '#090d16';
       const wheelW = 3.2;
@@ -382,7 +394,6 @@ export class Car {
       ctx.fillRect(hw - 1.8, hh - 15, wheelW, wheelH);
     }
 
-    // Main chassis body
     ctx.beginPath();
     ctx.roundRect(-hw, -hh, w, h, 5);
     if (this.damaged) {
@@ -404,7 +415,6 @@ export class Car {
       ctx.stroke();
     }
 
-    // Minimalist windshield & cabin detail
     ctx.fillStyle = this.damaged ? 'rgba(15, 23, 42, 0.45)' : 'rgba(15, 23, 42, 0.72)';
     ctx.beginPath();
     ctx.roundRect(-hw + 3.5, -hh + 8, w - 7, 13, 2.5);
@@ -414,7 +424,6 @@ export class Car {
     ctx.roundRect(-hw + 4.5, hh - 12, w - 9, 6, 2);
     ctx.fill();
 
-    // Headlight accents on leading car
     if (isLeader && !this.damaged) {
       ctx.fillStyle = '#fef08a';
       ctx.fillRect(-hw + 3, -hh + 0.8, 5, 2.2);

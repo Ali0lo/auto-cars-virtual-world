@@ -4,11 +4,15 @@ import { NeuralNetwork } from './network.js';
 import { Visualizer } from './visualizer.js';
 import { lerp, clamp } from './utils.js';
 
-const STORAGE_KEY = 'autoCars_bestBrain_v2';
-const LEGACY_STORAGE_KEY = 'autoCars_bestBrain_v1';
+const STORAGE_KEY = 'autoCars_bestBrain_v3';
+const LEGACY_KEYS = ['autoCars_bestBrain_v1', 'autoCars_bestBrain_v2'];
 const PIXELS_PER_METER = 10;
-const AUTO_ROTATE_GENS = 5;
-const AUTO_ROTATE_LAPS = 2;
+const PLATEAU_GEN_THRESHOLD = 5;
+const BOOST_SIGMA_MULTIPLIER = 1.8;
+const MASTERY_ROTATE_LAPS = 1;
+
+// Parent selection weights for top 4 performers (heavily favoring #1 and #2)
+const TOP4_WEIGHTS = [0.42, 0.3, 0.17, 0.11];
 
 // DOM Elements
 const canvas = document.getElementById('simCanvas');
@@ -16,6 +20,7 @@ const ctx = canvas.getContext('2d');
 
 const hudPanel = document.getElementById('hudPanel');
 const modeDot = document.getElementById('modeDot');
+const boostMutationBadge = document.getElementById('boostMutationBadge');
 const brainStatusBadge = document.getElementById('brainStatusBadge');
 const btnModeAI = document.getElementById('btnModeAI');
 const btnModeManual = document.getElementById('btnModeManual');
@@ -64,13 +69,15 @@ const state = {
   mode: 'AI', // 'AI' | 'MANUAL'
   generation: 1,
   populationSize: 50,
-  mutationRate: 0.15, // Base slider reference (0.15 = 1.0x tier scale)
+  mutationRate: 0.15, // Base slider reference (0.15 => 1.0x sigma scale)
   simSpeed: 1,
   showSensors: true,
   showBrain: true,
   autoRotateTrack: false,
-  gensOnCurrentTrack: 0,
   bestLapsOnTrack: 0,
+  stagnantGenerations: 0,
+  boostMultiplier: 1.0,
+  improvedRecordThisGen: false,
   cars: [],
   leaderCar: null,
   genBestDistance: 0,
@@ -103,7 +110,6 @@ function resizeCanvas() {
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-// Toast notification helper
 function showToast(message) {
   hudToast.textContent = message;
   hudToast.classList.add('active');
@@ -113,10 +119,12 @@ function showToast(message) {
   }, 2400);
 }
 
-// LocalStorage Brain Helpers (validates network dimensions)
+// LocalStorage Brain Helpers (clears outdated v1/v2 brains so old throttle weights don't stall)
 function loadSavedBrain() {
   try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    for (let i = 0; i < LEGACY_KEYS.length; i++) {
+      localStorage.removeItem(LEGACY_KEYS[i]);
+    }
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
@@ -130,7 +138,7 @@ function loadSavedBrain() {
   return null;
 }
 
-function updateBrainBadge() {
+function updateStatusBadges() {
   const hasSaved = Boolean(localStorage.getItem(STORAGE_KEY));
   if (hasSaved) {
     brainStatusBadge.textContent = 'Saved Brain';
@@ -139,9 +147,11 @@ function updateBrainBadge() {
     brainStatusBadge.textContent = state.championEntry ? 'Evolving' : 'Random Init';
     brainStatusBadge.classList.remove('saved');
   }
+
+  const isBoosted = state.mode === 'AI' && state.boostMultiplier > 1.05;
+  boostMutationBadge.hidden = !isBoosted;
 }
 
-// Cleanup previous car listeners
 function disposeCars() {
   for (let i = 0; i < state.cars.length; i++) {
     state.cars[i].dispose();
@@ -150,15 +160,16 @@ function disposeCars() {
 }
 
 /**
- * Resets per-track records while keeping evolved neural networks intact.
+ * Resets per-track records and plateau counters while preserving evolved brains.
  */
 function resetPerTrackMetrics() {
   state.genBestDistance = 0;
   state.allTimeBestDistance = 0;
   state.bestLapsOnTrack = 0;
-  state.gensOnCurrentTrack = 0;
+  state.stagnantGenerations = 0;
+  state.boostMultiplier = 1.0;
+  state.improvedRecordThisGen = false;
 
-  // Reset track-specific fitness scores so the new track evaluates brains fairly
   if (state.championEntry) {
     state.championEntry.fitness = 0;
     state.championEntry.bestDistance = 0;
@@ -174,7 +185,6 @@ function resetPerTrackMetrics() {
  * the exact current neural network population and generation count.
  */
 function changeTrack({ useDefault = false, seed = null, preserveExactPopulation = true } = {}) {
-  // Snapshot active population brains before disposing car physics bodies
   const existingBrains =
     preserveExactPopulation && state.mode === 'AI' && state.cars.length > 0
       ? state.cars.map((c) => ({
@@ -183,7 +193,6 @@ function changeTrack({ useDefault = false, seed = null, preserveExactPopulation 
         }))
       : null;
 
-  // Promote current generation leader into championEntry if none stored yet
   if (state.mode === 'AI' && state.cars.length > 0) {
     const topCar = [...state.cars].sort((a, b) => b.fitness - a.fitness)[0];
     if (topCar && (!state.championEntry || topCar.fitness > state.championEntry.fitness)) {
@@ -216,13 +225,13 @@ function changeTrack({ useDefault = false, seed = null, preserveExactPopulation 
         car.isElite = existingBrains[i].isElite;
       } else if (state.championEntry) {
         car.brain = NeuralNetwork.clone(state.championEntry.brain);
-        NeuralNetwork.mutate(car.brain, state.mutationRate);
+        NeuralNetwork.mutate(car.brain, 0.1);
       }
       car.sensor.update(world.borders, world.obstacles);
       state.cars.push(car);
     }
     state.leaderCar = state.cars[0];
-    updateBrainBadge();
+    updateStatusBadges();
     syncHUD();
   } else {
     spawnSimulation();
@@ -233,19 +242,18 @@ function changeTrack({ useDefault = false, seed = null, preserveExactPopulation 
 }
 
 /**
- * Fitness-weighted parent selection from the top 5-10 performers.
+ * Picks a single parent from the top 4 performers (weighted toward #1 and #2).
  */
-function pickWeightedParent(parentPool) {
-  let totalWeight = 0;
-  for (let i = 0; i < parentPool.length; i++) {
-    const rankScore = (parentPool.length - i) * 15;
-    totalWeight += Math.max(1, parentPool[i].fitness) + rankScore;
+function pickTop4Parent(parentPool) {
+  let sum = 0;
+  const limit = Math.min(4, parentPool.length);
+  for (let i = 0; i < limit; i++) {
+    sum += TOP4_WEIGHTS[i];
   }
 
-  let r = Math.random() * totalWeight;
-  for (let i = 0; i < parentPool.length; i++) {
-    const rankScore = (parentPool.length - i) * 15;
-    r -= Math.max(1, parentPool[i].fitness) + rankScore;
+  let r = Math.random() * sum;
+  for (let i = 0; i < limit; i++) {
+    r -= TOP4_WEIGHTS[i];
     if (r <= 0) {
       return parentPool[i].brain;
     }
@@ -254,17 +262,19 @@ function pickWeightedParent(parentPool) {
 }
 
 /**
- * Spawns an AI population (initial or bred from parentPool) or a single Manual car.
+ * Spawns an AI population via pure asexual cloning + Gaussian mutation (no crossover):
+ * - Top 2 exact elites (0% mutation)
+ * - 50% low-noise fine-tuners around top 4 parents (sigma 0.05-0.12)
+ * - 35% medium-noise explorers around top 4 parents (sigma 0.20-0.35)
+ * - 13% fresh random networks
  *
- * Tiered AI population split:
- * - 2 exact elites (0% mutation, untouched top 2 brains)
- * - 40% fine-tuners (crossover + low Gaussian mutation: 0.05-0.15 scaled)
- * - 40% explorers (crossover + medium/high Gaussian mutation: 0.25-0.45 scaled)
- * - ~15% fresh random brains (prevents permanent local optima)
+ * When Adaptive Plateau Escape is active (`boostMultiplier > 1`), mutation sigma scales
+ * by 1.8x and shifts extra share into explorers until a new track record is set.
  */
 function spawnSimulation(parentPool = null) {
   disposeCars();
   state.genBestDistance = 0;
+  state.improvedRecordThisGen = false;
 
   const { x, y, angle } = world.startPose;
 
@@ -273,7 +283,7 @@ function spawnSimulation(parentPool = null) {
     manualCar.sensor.update(world.borders, world.obstacles);
     state.cars = [manualCar];
     state.leaderCar = manualCar;
-    updateBrainBadge();
+    updateStatusBadges();
     syncHUD();
     return;
   }
@@ -291,34 +301,50 @@ function spawnSimulation(parentPool = null) {
     }
   }
 
-  const scale = state.mutationRate / 0.15;
+  const sliderScale = state.mutationRate / 0.15;
+  const sigmaBoost = sliderScale * state.boostMultiplier;
+  const isBoosted = state.boostMultiplier > 1.05;
 
+  // Normal: 2 elites, 50% fine, 35% explorer, ~13% random
+  // Boosted plateau escape: 2 elites, 26% fine, 54% explorer, ~16% random
   const eliteCount = pool && pool.length > 0 ? Math.min(2, N) : 0;
-  const fineCount = pool && pool.length > 0 ? Math.round(N * 0.4) : 0;
-  const explorerCount = pool && pool.length > 0 ? Math.round(N * 0.4) : 0;
+  const randomRatio = isBoosted ? 0.16 : 0.13;
+  const fineRatio = isBoosted ? 0.26 : 0.5;
+
+  const randomCount =
+    pool && pool.length > 0 ? Math.max(1, Math.round(N * randomRatio)) : N;
+  const fineCount =
+    pool && pool.length > 0
+      ? Math.min(N - eliteCount - randomCount, Math.round(N * fineRatio))
+      : 0;
+  const explorerCount =
+    pool && pool.length > 0
+      ? Math.max(0, N - eliteCount - fineCount - randomCount)
+      : 0;
 
   for (let i = 0; i < N; i++) {
     const car = new Car(x, y, 26, 46, 'AI', angle);
 
     if (pool && pool.length > 0) {
       if (i < eliteCount) {
+        // Top 2 exact untouched elites (0% mutation)
         const srcEntry = pool[Math.min(i, pool.length - 1)];
         car.brain = NeuralNetwork.clone(srcEntry.brain);
         car.isElite = true;
       } else if (i < eliteCount + fineCount) {
-        const pA = pickWeightedParent(pool);
-        const pB = pickWeightedParent(pool);
-        car.brain =
-          pA === pB ? NeuralNetwork.clone(pA) : NeuralNetwork.crossover(pA, pB);
-        const rate = lerp(0.05, 0.15, Math.random()) * scale;
-        NeuralNetwork.mutate(car.brain, clamp(rate, 0, 1));
+        // Low-noise fine-tuners around top 4 parents (sigma 0.05 - 0.12)
+        const parent = pickTop4Parent(pool);
+        car.brain = NeuralNetwork.clone(parent);
+        const sigma = lerp(0.05, 0.12, Math.random()) * sigmaBoost;
+        NeuralNetwork.mutate(car.brain, sigma);
       } else if (i < eliteCount + fineCount + explorerCount) {
-        const pA = pickWeightedParent(pool);
-        const pB = pickWeightedParent(pool);
-        car.brain =
-          pA === pB ? NeuralNetwork.clone(pA) : NeuralNetwork.crossover(pA, pB);
-        const rate = lerp(0.25, 0.45, Math.random()) * scale;
-        NeuralNetwork.mutate(car.brain, clamp(rate, 0, 1));
+        // Medium-noise explorers around top 4 parents (sigma 0.20 - 0.35)
+        const parent = pickTop4Parent(pool);
+        car.brain = NeuralNetwork.clone(parent);
+        const sigma = lerp(0.2, 0.35, Math.random()) * sigmaBoost;
+        NeuralNetwork.mutate(car.brain, sigma);
+      } else {
+        // Fresh random networks (initialized in Car constructor)
       }
     }
 
@@ -327,11 +353,11 @@ function spawnSimulation(parentPool = null) {
   }
 
   state.leaderCar = state.cars[0];
-  updateBrainBadge();
+  updateStatusBadges();
   syncHUD();
 }
 
-// Breed Next AI Generation using Elitism + Top 5-10 Multi-Parent Selection
+// Breed Next AI Generation via Top-4 Pure Cloning + Adaptive Plateau Escape
 function advanceGeneration({ rotateReason = null } = {}) {
   if (state.mode !== 'AI') {
     spawnSimulation();
@@ -340,33 +366,40 @@ function advanceGeneration({ rotateReason = null } = {}) {
   }
 
   const ranked = [...state.cars].sort((a, b) => b.fitness - a.fitness);
-  const parentCount = clamp(Math.round(state.cars.length * 0.16), 5, 10);
 
+  // Select top 4 performers
   const parentPool = ranked
-    .slice(0, Math.min(parentCount, ranked.length))
+    .slice(0, Math.min(4, ranked.length))
     .map((c) => ({
       brain: NeuralNetwork.clone(c.brain),
       fitness: c.fitness,
       bestDistance: c.bestDistance
     }));
 
+  // Guarantee all-time track champion stays in elite slot #0
   if (parentPool.length > 0) {
     if (
       !state.championEntry ||
+      parentPool[0].bestDistance >= state.championEntry.bestDistance - 0.5 ||
       parentPool[0].fitness >= state.championEntry.fitness
     ) {
-      state.championEntry = {
-        brain: NeuralNetwork.clone(parentPool[0].brain),
-        fitness: parentPool[0].fitness,
-        bestDistance: parentPool[0].bestDistance
-      };
+      if (
+        !state.championEntry ||
+        parentPool[0].fitness >= state.championEntry.fitness
+      ) {
+        state.championEntry = {
+          brain: NeuralNetwork.clone(parentPool[0].brain),
+          fitness: parentPool[0].fitness,
+          bestDistance: parentPool[0].bestDistance
+        };
+      }
     } else {
       parentPool.unshift({
         brain: NeuralNetwork.clone(state.championEntry.brain),
         fitness: state.championEntry.fitness,
         bestDistance: state.championEntry.bestDistance
       });
-      if (parentPool.length > 10) parentPool.pop();
+      if (parentPool.length > 4) parentPool.pop();
     }
 
     if (parentPool.length > 1) {
@@ -378,23 +411,35 @@ function advanceGeneration({ rotateReason = null } = {}) {
     }
   }
 
+  // Adaptive Mutation (Automatic Plateau Escape):
+  // Boost sigma 1.8x after 5 stagnant generations; decay smoothly once a new record is set
+  if (state.improvedRecordThisGen) {
+    state.stagnantGenerations = 0;
+    if (state.boostMultiplier > 1.0) {
+      state.boostMultiplier =
+        state.boostMultiplier > 1.35 ? 1.25 : 1.0;
+    }
+  } else {
+    state.stagnantGenerations += 1;
+    if (state.stagnantGenerations >= PLATEAU_GEN_THRESHOLD) {
+      const wasBoosted = state.boostMultiplier > 1.05;
+      state.boostMultiplier = BOOST_SIGMA_MULTIPLIER;
+      if (!wasBoosted && !rotateReason) {
+        showToast('Plateau detected — Boosted Mutation (1.8x) active');
+      }
+    }
+  }
+
   state.generation += 1;
-  state.gensOnCurrentTrack += 1;
 
-  // Auto-Rotate Track check: every 5 generations or upon completing 2 full laps
-  const shouldRotate =
-    Boolean(rotateReason) ||
-    (state.autoRotateTrack && state.gensOnCurrentTrack >= AUTO_ROTATE_GENS);
-
-  if (shouldRotate) {
+  // Mastery-Based Track Rotation: rotate ONLY when 1 full lap is completed (never on a fixed timer)
+  if (rotateReason === 'lap_mastered') {
     world.clearObstacles();
     const newSeed = world.generateTrack();
     resetPerTrackMetrics();
     camera.x = world.startPose.x;
     camera.y = world.startPose.y;
-    const prefix =
-      rotateReason === 'laps' ? `${AUTO_ROTATE_LAPS} laps mastered!` : 'Auto-rotated';
-    showToast(`${prefix} → Track #${newSeed}`);
+    showToast(`Lap mastered! Transferring brains → Track #${newSeed}`);
   }
 
   spawnSimulation(parentPool);
@@ -428,7 +473,7 @@ function setMode(nextMode) {
   camera.y = world.startPose.y;
 }
 
-// Update HUD readouts (Current Gen Best, Per-Track All-Time Best, Track Seed & Laps)
+// Update HUD readouts
 function syncHUD() {
   statGeneration.textContent = state.mode === 'AI' ? String(state.generation) : '—';
   statTrackSeed.textContent = world.isDefaultTrack
@@ -494,23 +539,27 @@ function stepSimulation() {
   }
 
   state.genBestDistance = genMaxDist;
-  if (genMaxDist > state.allTimeBestDistance) {
+  if (genMaxDist > state.allTimeBestDistance + 0.5) {
+    state.allTimeBestDistance = genMaxDist;
+    state.improvedRecordThisGen = true;
+  } else if (genMaxDist > state.allTimeBestDistance) {
     state.allTimeBestDistance = genMaxDist;
   }
+
   if (genMaxLaps > state.bestLapsOnTrack) {
     state.bestLapsOnTrack = genMaxLaps;
   }
 
   state.leaderCar = bestAliveCar || bestOverallCar;
 
-  // Auto-Rotate early if Auto-Rotate is enabled and leading car completes 2 full laps
+  // Mastery-Based Auto-Rotate: rotate to a new track once leading car completes 1 full lap
   if (
     state.mode === 'AI' &&
     state.autoRotateTrack &&
     state.leaderCar &&
-    state.leaderCar.bestLaps >= AUTO_ROTATE_LAPS
+    state.leaderCar.bestLaps >= MASTERY_ROTATE_LAPS
   ) {
-    advanceGeneration({ rotateReason: 'laps' });
+    advanceGeneration({ rotateReason: 'lap_mastered' });
     return;
   }
 
@@ -588,10 +637,9 @@ btnDefaultTrack.addEventListener('click', () => {
 
 chkAutoRotate.addEventListener('change', (e) => {
   state.autoRotateTrack = e.target.checked;
-  state.gensOnCurrentTrack = 0;
   showToast(
     state.autoRotateTrack
-      ? 'Auto-Rotate ON (every 5 gens or 2 laps)'
+      ? 'Auto-Rotate ON (rotates after 1 full lap)'
       : 'Auto-Rotate OFF'
   );
 });
@@ -651,13 +699,15 @@ btnSaveBrain.addEventListener('click', () => {
 
   const cloned = NeuralNetwork.clone(candidate);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(cloned));
-  updateBrainBadge();
+  updateStatusBadges();
   showToast('Saved best brain to localStorage');
 });
 
 btnDiscardBrain.addEventListener('click', () => {
   localStorage.removeItem(STORAGE_KEY);
-  localStorage.removeItem(LEGACY_STORAGE_KEY);
+  for (let i = 0; i < LEGACY_KEYS.length; i++) {
+    localStorage.removeItem(LEGACY_KEYS[i]);
+  }
   state.championEntry = null;
   state.runnerUpEntry = null;
   resetPerTrackMetrics();
