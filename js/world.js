@@ -384,11 +384,7 @@ export class World {
     const startPose = {
       x: sp.x,
       y: sp.y,
-      angle: Math.atan2(-utx, -uty),
-      tx: utx,
-      ty: uty,
-      nx: uty,
-      ny: -utx
+      angle: Math.atan2(-utx, -uty)
     };
 
     return {
@@ -649,10 +645,6 @@ export class World {
       bestLaps: car.bestLaps || 0,
       completedNewLap
     };
-  }
-
-  updateCarProgress(car) {
-    return this.updateCarMetrics(car).progress;
   }
 
   /**

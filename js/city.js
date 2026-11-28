@@ -956,9 +956,7 @@ export class CityWorld {
     this.startPose = {
       x: sp.x,
       y: sp.y,
-      angle: Math.atan2(-vt.tx, -vt.ty),
-      tx: vt.tx,
-      ty: vt.ty
+      angle: Math.atan2(-vt.tx, -vt.ty)
     };
 
     this.chevrons = [];
@@ -1960,7 +1958,7 @@ export class CityWorld {
     // 3. Red-light violation flash rings
     for (let i = 0; i < this.violationFlashes.length; i++) {
       const fl = this.violationFlashes[i];
-      const progress = 1 - fl.life / 20;
+      const progress = clamp(1 - fl.life / 22, 0, 1);
       const radius = 16 + progress * 34;
       const alpha = (1 - progress) * 0.75;
 

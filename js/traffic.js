@@ -7,7 +7,6 @@ import {
 
 const SAFE_AHEAD_PX = 300;
 const SAFE_BEHIND_PX = 180;
-const MIN_SAME_LANE_GAP_PX = 125;
 
 const TRACK_LANE_FACTORS = [-0.45, 0.45, 0];
 const CITY_LANE_FACTORS = [-0.28, 0.28];
@@ -38,8 +37,6 @@ export class TrafficCar {
     initialOffset,
     laneOffset,
     baseSpeed,
-    customLoop = null,
-    isAmbientLoop = false,
     width = 25,
     height = 44
   }) {
@@ -53,9 +50,6 @@ export class TrafficCar {
     this.baseSpeed = baseSpeed;
     this.speed = baseSpeed;
     this.isBraking = false;
-
-    this.customLoop = customLoop;
-    this.isAmbientLoop = isAmbientLoop;
 
     this.x = 0;
     this.y = 0;
@@ -77,9 +71,10 @@ export class TrafficCar {
   }
 
   syncToWorld(world) {
-    const pose = this.customLoop
-      ? this.customLoop.sample(this.unwrappedProgress)
-      : world.sampleAtArc(world.startArcPos + this.unwrappedProgress, this.laneOffset);
+    const pose = world.sampleAtArc(
+      world.startArcPos + this.unwrappedProgress,
+      this.laneOffset
+    );
     this.x = pose.x;
     this.y = pose.y;
     this.angle = pose.angle;
@@ -186,7 +181,7 @@ export class TrafficCar {
     ctx.fillStyle = isNight ? '#283548' : '#334155';
     ctx.fill();
     ctx.lineWidth = 1.3;
-    ctx.strokeStyle = isNight ? '#64748b' : '#64748b';
+    ctx.strokeStyle = '#64748b';
     ctx.stroke();
 
     // 5. Tinted windshield & rear cabin
