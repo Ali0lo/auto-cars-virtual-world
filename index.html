@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D Autonomous Car Simulation</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="simCanvas" aria-label="2D Autonomous Car Simulation Viewport"></canvas>
+
+  <!-- Floating Control & Telemetry HUD -->
+  <aside class="hud-panel" id="hudPanel">
+    <header class="hud-header">
+      <div class="title-row">
+        <span class="status-dot" id="modeDot"></span>
+        <h1>AutoSim 2D</h1>
+      </div>
+      <span class="brain-badge" id="brainStatusBadge">Random Init</span>
+    </header>
+
+    <!-- Mode Toggle: AI Evolution vs Manual Override -->
+    <div class="segmented-control" role="group" aria-label="Driving Mode">
+      <button type="button" class="seg-btn active" data-mode="AI" id="btnModeAI">
+        AI Evolution
+      </button>
+      <button type="button" class="seg-btn" data-mode="MANUAL" id="btnModeManual">
+        Manual Drive
+      </button>
+    </div>
+
+    <!-- Live & Debug Telemetry -->
+    <section class="stats-grid" aria-label="Simulation Telemetry">
+      <div class="stat-card">
+        <span class="stat-label">Generation</span>
+        <span class="stat-value" id="statGeneration">1</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label" id="labelAlive">Alive Cars</span>
+        <span class="stat-value" id="statAlive">50 / 50</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Gen Best</span>
+        <span class="stat-value" id="statGenBest">0.0 m</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">All-Time Best</span>
+        <span class="stat-value accent" id="statAllTimeBest">0.0 m</span>
+      </div>
+    </section>
+
+    <!-- Evolution Parameters -->
+    <section class="controls-section" id="aiParamsSection">
+      <div class="control-group">
+        <div class="control-label-row">
+          <label for="sliderMutation">Mutation Scale</label>
+          <span class="control-readout" id="valMutation">15%</span>
+        </div>
+        <input
+          type="range"
+          id="sliderMutation"
+          min="0"
+          max="50"
+          step="1"
+          value="15"
+        />
+      </div>
+
+      <div class="control-group">
+        <div class="control-label-row">
+          <label for="sliderPopulation">Population</label>
+          <span class="control-readout" id="valPopulation">50</span>
+        </div>
+        <input
+          type="range"
+          id="sliderPopulation"
+          min="10"
+          max="120"
+          step="5"
+          value="50"
+        />
+      </div>
+    </section>
+
+    <!-- Simulation Speed & Sensor Visibility -->
+    <section class="controls-section">
+      <div class="control-group">
+        <div class="control-label-row">
+          <span>Simulation Speed</span>
+        </div>
+        <div class="segmented-control compact" role="group" aria-label="Simulation Speed">
+          <button type="button" class="seg-btn active" data-speed="1">1x</button>
+          <button type="button" class="seg-btn" data-speed="2">2x</button>
+          <button type="button" class="seg-btn" data-speed="5">5x</button>
+        </div>
+      </div>
+
+      <label class="toggle-row" for="chkSensors">
+        <span>Show Sensor Rays</span>
+        <input type="checkbox" id="chkSensors" checked />
+        <span class="toggle-switch"></span>
+      </label>
+    </section>
+
+    <!-- Primary Actions -->
+    <section class="actions-section">
+      <button type="button" class="btn btn-primary" id="btnNextGen">
+        Next Generation
+      </button>
+
+      <div class="btn-row" id="brainActionsRow">
+        <button type="button" class="btn btn-secondary" id="btnSaveBrain">
+          Save Best Brain
+        </button>
+        <button type="button" class="btn btn-ghost" id="btnDiscardBrain">
+          Discard Brain
+        </button>
+      </div>
+
+      <button type="button" class="btn btn-ghost" id="btnClearObstacles" hidden>
+        Clear Obstacles (0)
+      </button>
+    </section>
+
+    <footer class="hud-toast" id="hudToast" aria-live="polite"></footer>
+  </aside>
+
+  <!-- Minimal Viewport Hint -->
+  <div class="viewport-hint" id="viewportHint">
+    Click track to add/remove obstacle &bull; Scroll to zoom
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
