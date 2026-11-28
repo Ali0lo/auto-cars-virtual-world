@@ -1,6 +1,7 @@
 import { World } from './world.js';
 import { Car, BRAIN_TOPOLOGY } from './car.js';
 import { NeuralNetwork } from './network.js';
+import { Visualizer } from './visualizer.js';
 import { lerp, clamp } from './utils.js';
 
 const STORAGE_KEY = 'autoCars_bestBrain_v2';
@@ -11,6 +12,7 @@ const PIXELS_PER_METER = 10;
 const canvas = document.getElementById('simCanvas');
 const ctx = canvas.getContext('2d');
 
+const hudPanel = document.getElementById('hudPanel');
 const modeDot = document.getElementById('modeDot');
 const brainStatusBadge = document.getElementById('brainStatusBadge');
 const btnModeAI = document.getElementById('btnModeAI');
@@ -29,6 +31,7 @@ const valPopulation = document.getElementById('valPopulation');
 
 const speedButtons = document.querySelectorAll('[data-speed]');
 const chkSensors = document.getElementById('chkSensors');
+const chkBrain = document.getElementById('chkBrain');
 const btnNextGen = document.getElementById('btnNextGen');
 const brainActionsRow = document.getElementById('brainActionsRow');
 const btnSaveBrain = document.getElementById('btnSaveBrain');
@@ -36,6 +39,13 @@ const btnDiscardBrain = document.getElementById('btnDiscardBrain');
 const btnClearObstacles = document.getElementById('btnClearObstacles');
 const hudToast = document.getElementById('hudToast');
 const viewportHint = document.getElementById('viewportHint');
+
+// Brain Visualizer DOM Elements
+const brainPanel = document.getElementById('brain-panel');
+const brainCanvas = document.getElementById('brain-canvas');
+const brainManualBadge = document.getElementById('brainManualBadge');
+const brainVisualizer = new Visualizer(brainCanvas, 320, 216);
+const fallbackPreviewBrain = new NeuralNetwork(BRAIN_TOPOLOGY);
 
 // Simulation State
 const world = new World();
@@ -47,6 +57,7 @@ const state = {
   mutationRate: 0.15, // Base slider reference (0.15 = 1.0x tier scale)
   simSpeed: 1,
   showSensors: true,
+  showBrain: true,
   cars: [],
   leaderCar: null,
   genBestDistance: 0,
@@ -65,7 +76,7 @@ const camera = {
   viewportHeight: window.innerHeight
 };
 
-// Resize high-DPI canvas cleanly
+// Resize high-DPI canvases cleanly
 function resizeCanvas() {
   const dpr = window.devicePixelRatio || 1;
   camera.viewportWidth = window.innerWidth;
@@ -73,6 +84,7 @@ function resizeCanvas() {
   canvas.width = Math.floor(camera.viewportWidth * dpr);
   canvas.height = Math.floor(camera.viewportHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  brainVisualizer.syncSize(320, 216);
 }
 
 window.addEventListener('resize', resizeCanvas);
@@ -130,7 +142,6 @@ function disposeCars() {
 function pickWeightedParent(parentPool) {
   let totalWeight = 0;
   for (let i = 0; i < parentPool.length; i++) {
-    // Rank + fitness weighting keeps diversity while favoring top performers
     const rankScore = (parentPool.length - i) * 15;
     totalWeight += Math.max(1, parentPool[i].fitness) + rankScore;
   }
@@ -299,6 +310,10 @@ function setMode(nextMode) {
   labelAlive.textContent = isManual ? 'Status' : 'Alive Cars';
   btnNextGen.textContent = isManual ? 'Reset Car (R)' : 'Next Generation';
 
+  // Dim brain visualizer and display Manual Override badge in Manual Mode
+  brainPanel.classList.toggle('manual-mode', isManual);
+  brainManualBadge.hidden = !isManual;
+
   viewportHint.innerHTML = isManual
     ? 'WASD / Arrows to drive &bull; R to reset &bull; Click track for obstacles'
     : 'Click track to add/remove obstacle &bull; Scroll to zoom';
@@ -378,7 +393,7 @@ function stepSimulation() {
   }
 }
 
-// Render Frame
+// Render Frame (World + Leading Car Brain Visualizer once per frame)
 function render() {
   ctx.fillStyle = '#0b0f17';
   ctx.fillRect(0, 0, camera.viewportWidth, camera.viewportHeight);
@@ -414,6 +429,15 @@ function render() {
   }
 
   ctx.restore();
+
+  // Render leading car's [10, 8, 2] network once per animation frame (not per physics sub-step)
+  if (state.showBrain) {
+    const activeBrain =
+      state.mode === 'AI' && state.leaderCar && state.leaderCar.brain
+        ? state.leaderCar.brain
+        : (state.championEntry && state.championEntry.brain) || fallbackPreviewBrain;
+    brainVisualizer.render(activeBrain);
+  }
 }
 
 // Main 60 FPS Animation Loop
@@ -459,6 +483,12 @@ speedButtons.forEach((btn) => {
 
 chkSensors.addEventListener('change', (e) => {
   state.showSensors = e.target.checked;
+});
+
+chkBrain.addEventListener('change', (e) => {
+  state.showBrain = e.target.checked;
+  brainPanel.hidden = !state.showBrain;
+  hudPanel.classList.toggle('brain-collapsed', !state.showBrain);
 });
 
 btnNextGen.addEventListener('click', () => {

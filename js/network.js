@@ -49,6 +49,9 @@ export class Level {
 /**
  * Lightweight continuous feedforward neural network:
  * Default topology: [10 inputs (9 rays + normalized speed), 8 hidden neurons, 2 outputs (throttle, steer)]
+ *
+ * Exposes zero-allocation live activation references (`inputs`, `hidden`, `outputs`)
+ * updated in-place on every `feedForward()` pass for 60 FPS visualization.
  */
 export class NeuralNetwork {
   constructor(neuronCounts = [10, 8, 2]) {
@@ -56,6 +59,11 @@ export class NeuralNetwork {
     for (let i = 0; i < neuronCounts.length - 1; i++) {
       this.levels.push(new Level(neuronCounts[i], neuronCounts[i + 1]));
     }
+
+    this.inputs = this.levels[0] ? this.levels[0].inputs : [];
+    this.hidden = this.levels.length > 1 ? this.levels[0].outputs : [];
+    this.outputs =
+      this.levels.length > 0 ? this.levels[this.levels.length - 1].outputs : [];
   }
 
   static getShape(network) {
@@ -82,6 +90,12 @@ export class NeuralNetwork {
     for (let i = 1; i < network.levels.length; i++) {
       outputs = Level.feedForward(outputs, network.levels[i]);
     }
+
+    // Bind direct zero-allocation references to the in-place level buffers
+    network.inputs = network.levels[0].inputs;
+    network.hidden = network.levels.length > 1 ? network.levels[0].outputs : outputs;
+    network.outputs = outputs;
+
     return outputs;
   }
 
@@ -95,6 +109,17 @@ export class NeuralNetwork {
     for (let l = 0; l < network.levels.length; l++) {
       const src = network.levels[l];
       const dst = copy.levels[l];
+
+      if (Array.isArray(src.inputs)) {
+        for (let i = 0; i < dst.inputs.length; i++) {
+          dst.inputs[i] = src.inputs[i] || 0;
+        }
+      }
+      if (Array.isArray(src.outputs)) {
+        for (let j = 0; j < dst.outputs.length; j++) {
+          dst.outputs[j] = src.outputs[j] || 0;
+        }
+      }
 
       for (let j = 0; j < src.biases.length; j++) {
         dst.biases[j] = src.biases[j];

@@ -9,7 +9,7 @@
 <body>
   <canvas id="simCanvas" aria-label="2D Autonomous Car Simulation Viewport"></canvas>
 
-  <!-- Floating Control & Telemetry HUD -->
+  <!-- Floating Control & Telemetry HUD (Top-Right) -->
   <aside class="hud-panel" id="hudPanel">
     <header class="hud-header">
       <div class="title-row">
@@ -82,7 +82,7 @@
       </div>
     </section>
 
-    <!-- Simulation Speed & Sensor Visibility -->
+    <!-- Simulation Speed, Sensor Rays & Brain Visualizer Toggles -->
     <section class="controls-section">
       <div class="control-group">
         <div class="control-label-row">
@@ -98,6 +98,12 @@
       <label class="toggle-row" for="chkSensors">
         <span>Show Sensor Rays</span>
         <input type="checkbox" id="chkSensors" checked />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <label class="toggle-row" for="chkBrain">
+        <span>Show Brain</span>
+        <input type="checkbox" id="chkBrain" checked />
         <span class="toggle-switch"></span>
       </label>
     </section>
@@ -124,6 +130,23 @@
 
     <footer class="hud-toast" id="hudToast" aria-live="polite"></footer>
   </aside>
+
+  <!-- Real-Time Neural Network Visualizer Overlay (Bottom-Right) -->
+  <section class="brain-panel" id="brain-panel" aria-label="Live Neural Network Visualizer">
+    <header class="brain-panel-header">
+      <span class="brain-panel-title">Live Brain &middot; [10, 8, 2]</span>
+      <span class="brain-legend">
+        <span class="legend-pos">+w</span>
+        <span class="legend-neg">&minus;w</span>
+      </span>
+    </header>
+    <div class="brain-canvas-wrap">
+      <canvas id="brain-canvas" width="320" height="216"></canvas>
+      <div class="manual-override-badge" id="brainManualBadge" hidden>
+        Manual Override
+      </div>
+    </div>
+  </section>
 
   <!-- Minimal Viewport Hint -->
   <div class="viewport-hint" id="viewportHint">

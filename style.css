@@ -11,6 +11,7 @@
   --accent: #38bdf8;
   --accent-hover: #7dd3fc;
   --manual: #34d399;
+  --pos-teal: #2dd4bf;
   --danger: #fb7185;
   --font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -43,15 +44,16 @@ body {
   cursor: crosshair;
 }
 
-/* Floating HUD Panel */
+/* Floating HUD Panel (Top-Right) */
 .hud-panel {
   position: fixed;
-  top: 18px;
-  right: 18px;
-  width: 292px;
-  max-height: calc(100vh - 36px);
+  top: 14px;
+  right: 16px;
+  width: 320px;
+  max-height: calc(100vh - 280px);
   overflow-y: auto;
-  padding: 16px;
+  scrollbar-width: thin;
+  padding: 13px 14px;
   background: var(--bg-panel);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -60,8 +62,12 @@ body {
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   z-index: 10;
+}
+
+.hud-panel.brain-collapsed {
+  max-height: calc(100vh - 28px);
 }
 
 .hud-header {
@@ -92,16 +98,16 @@ body {
 }
 
 .hud-header h1 {
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .brain-badge {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 500;
-  padding: 3px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.12);
   color: var(--text-secondary);
@@ -134,18 +140,18 @@ body {
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 500;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 6px;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .segmented-control.compact .seg-btn {
-  padding: 5px 6px;
+  padding: 4px 6px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
 }
 
 .seg-btn:hover {
@@ -162,28 +168,21 @@ body {
 .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px;
 }
 
 .stat-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  padding: 9px 11px;
+  border-radius: 8px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-}
-
-.stat-card.stat-wide {
-  grid-column: 1 / -1;
-  flex-direction: row;
-  align-items: baseline;
-  justify-content: space-between;
+  gap: 2px;
 }
 
 .stat-label {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -191,7 +190,7 @@ body {
 
 .stat-value {
   font-family: var(--font-mono);
-  font-size: 0.96rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
@@ -205,8 +204,7 @@ body {
 .controls-section {
   display: flex;
   flex-direction: column;
-  gap: 11px;
-  padding-top: 2px;
+  gap: 8px;
 }
 
 .controls-section[hidden] {
@@ -216,20 +214,20 @@ body {
 .control-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .control-label-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   color: var(--text-secondary);
 }
 
 .control-readout {
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -248,8 +246,8 @@ input[type='range'] {
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid #0f172a;
@@ -262,8 +260,8 @@ input[type='range']::-webkit-slider-thumb:hover {
 }
 
 input[type='range']::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid #0f172a;
@@ -275,10 +273,10 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.8rem;
+  font-size: 0.77rem;
   color: var(--text-secondary);
   cursor: pointer;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 
 .toggle-row input {
@@ -289,8 +287,8 @@ input[type='range']::-moz-range-thumb {
 
 .toggle-switch {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 34px;
+  height: 18px;
   background: rgba(148, 163, 184, 0.22);
   border-radius: 999px;
   transition: background-color 0.18s ease;
@@ -301,8 +299,8 @@ input[type='range']::-moz-range-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #f8fafc;
   transition: transform 0.18s ease;
@@ -320,14 +318,13 @@ input[type='range']::-moz-range-thumb {
 .actions-section {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding-top: 2px;
+  gap: 6px;
 }
 
 .btn-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: 6px;
 }
 
 .btn-row[hidden] {
@@ -337,9 +334,9 @@ input[type='range']::-moz-range-thumb {
 .btn {
   border: 1px solid transparent;
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
@@ -384,23 +381,117 @@ input[type='range']::-moz-range-thumb {
   color: var(--text-primary);
 }
 
-/* Status Toast & Bottom Hint */
+/* Status Toast */
 .hud-toast {
-  min-height: 16px;
-  font-size: 0.72rem;
-  color: var(--text-muted);
+  display: none;
+  font-size: 0.71rem;
+  color: var(--accent);
   text-align: center;
-  transition: opacity 0.2s ease, color 0.2s ease;
+  padding-top: 1px;
 }
 
 .hud-toast.active {
-  color: var(--accent);
+  display: block;
 }
 
+/* Real-Time Neural Network Visualizer Panel (Bottom-Right) */
+.brain-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  width: 320px;
+  background: var(--bg-panel);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  z-index: 9;
+  transition: opacity 0.2s ease;
+}
+
+.brain-panel[hidden] {
+  display: none;
+}
+
+.brain-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.brain-panel-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.brain-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 600;
+}
+
+.legend-pos {
+  color: var(--pos-teal);
+}
+
+.legend-neg {
+  color: var(--danger);
+}
+
+.brain-canvas-wrap {
+  position: relative;
+  width: 320px;
+  height: 216px;
+}
+
+#brain-canvas {
+  display: block;
+  width: 320px;
+  height: 216px;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.brain-panel.manual-mode #brain-canvas {
+  opacity: 0.24;
+  filter: grayscale(0.35);
+}
+
+.manual-override-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.85);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: var(--manual);
+  font-size: 0.73rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.manual-override-badge[hidden] {
+  display: none;
+}
+
+/* Bottom-Left Viewport Hint */
 .viewport-hint {
   position: fixed;
-  left: 18px;
-  bottom: 16px;
+  left: 16px;
+  bottom: 14px;
   padding: 7px 12px;
   border-radius: 8px;
   background: rgba(15, 22, 34, 0.72);
@@ -413,18 +504,20 @@ input[type='range']::-moz-range-thumb {
   z-index: 5;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .hud-panel {
     width: calc(100vw - 24px);
-    top: auto;
-    bottom: 12px;
+    top: 12px;
     right: 12px;
-    max-height: 46vh;
+    max-height: 44vh;
+  }
+
+  .brain-panel {
+    display: none;
   }
 
   .viewport-hint {
-    top: 12px;
     left: 12px;
-    bottom: auto;
+    bottom: 12px;
   }
 }
