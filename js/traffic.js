@@ -300,15 +300,15 @@ export class TrafficManager {
       let stoppedForSignalOrQueue = false;
 
       // 1. Obey Red & Yellow intersection signals before the crosswalk stop-line
-      const distToSignal = world.getUpcomingStopDistance(npc.x, npc.y, npc.angle, 145);
+      const distToSignal = world.getUpcomingStopDistance(npc.x, npc.y, npc.angle, 155);
       if (distToSignal !== null) {
-        const stopBuffer = 26; // Front bumper (22px) halts cleanly 4px behind stop-line
+        const stopBuffer = 28; // Front bumper (22px) halts cleanly 6px upstream of stop-line
         const rem = Math.max(0, distToSignal - stopBuffer);
-        if (rem <= 1.5) {
+        if (rem <= 1.2) {
           desiredSpeed = 0;
           stoppedForSignalOrQueue = true;
         } else {
-          const approachSpd = rem * 0.045;
+          const approachSpd = Math.min(npc.baseSpeed, rem * 0.05);
           if (approachSpd < desiredSpeed) {
             desiredSpeed = approachSpd;
             stoppedForSignalOrQueue = true;

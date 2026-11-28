@@ -128,18 +128,19 @@ export class Sensor {
     }
 
     // 4. Directional active red / late-yellow stop-lines:
-    // Only visible to cars approaching in matching direction & still upstream of the stop-line
+    // Active ONLY when car heading aligns with approach (dot > 0.35) AND car is still upstream (> 0)
     for (let i = 0; i < stopLines.length; i++) {
       const sl = stopLines[i];
       if (!boundsOverlap(bounds, sl.bounds)) continue;
-      if (carFx * sl.nx + carFy * sl.ny < 0.45) continue;
+      if (carFx * sl.nx + carFy * sl.ny <= 0.35) continue;
 
       const signedDist = sl.lineCoord - (carX * sl.nx + carY * sl.ny);
-      if (signedDist < 0) continue;
+      if (signedDist <= 0) continue;
 
       const hit = getIntersection(start, end, sl.p1, sl.p2);
       if (hit && (!minHit || hit.offset < minHit.offset)) {
         hit.isStopLine = true;
+        hit.stopLineState = sl.state;
         minHit = hit;
       }
     }
@@ -161,7 +162,10 @@ export class Sensor {
       ctx.beginPath();
       ctx.lineWidth = 1.5;
       if (hit && hit.isStopLine) {
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.88)';
+        ctx.strokeStyle =
+          hit.stopLineState === 'YELLOW'
+            ? 'rgba(251, 191, 36, 0.9)'
+            : 'rgba(255, 42, 85, 0.9)';
       } else {
         ctx.strokeStyle = hit
           ? 'rgba(56, 189, 248, 0.85)'
@@ -179,9 +183,15 @@ export class Sensor {
         ctx.lineTo(endPoint.x, endPoint.y);
         ctx.stroke();
 
+        // Bright red hit-dot on active Red stop-lines (amber on late Yellow, rose on walls/NPCs)
         ctx.beginPath();
-        ctx.fillStyle = hit.isStopLine ? '#fbbf24' : '#fb7185';
-        ctx.arc(endPoint.x, endPoint.y, 2.8, 0, Math.PI * 2);
+        if (hit.isStopLine) {
+          ctx.fillStyle = hit.stopLineState === 'YELLOW' ? '#fbbf24' : '#ff2a55';
+          ctx.arc(endPoint.x, endPoint.y, 3.6, 0, Math.PI * 2);
+        } else {
+          ctx.fillStyle = '#fb7185';
+          ctx.arc(endPoint.x, endPoint.y, 2.8, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
     }

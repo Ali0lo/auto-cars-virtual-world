@@ -2,6 +2,7 @@ import {
   lerp,
   clamp,
   mulberry32,
+  getIntersection,
   getPolyBounds,
   boundsOverlap,
   pointInPolygon,
@@ -481,11 +482,13 @@ export class CityWorld {
 
   /**
    * Builds the 5x5 = 25 signalized intersections with staggered phase offsets,
-   * corner signal head positions, and directional approach stop-line segments.
+   * mast-arm signal heads aligned directly to each approach stop-line,
+   * full-width painted stop bars, and wide virtual raycast stop-line segments.
    */
   #buildIntersectionsAndSignals() {
-    const halfSt = STREET_WIDTH * 0.5;
-    const spanHalf = halfSt - 6;
+    const halfSt = STREET_WIDTH * 0.5; // 88px
+    const raySpanHalf = halfSt + 20; // 108px (> half-width so diagonal AI rays cannot peek around curbs)
+    const paintSpanHalf = halfSt - 5; // 83px full road width painted stop-line bar
     this.intersections = [];
 
     for (let r = 0; r < GRID_STREETS; r++) {
@@ -493,20 +496,18 @@ export class CityWorld {
         const ix = this.streetCenters[c];
         const iy = this.streetCenters[r];
 
-        // Staggered phase offsets so signals ripple naturally across avenues & cross-streets
         let phaseOffset = (c * 175 + r * 235 + ((c + r) % 2) * 160) % FULL_CYCLE_TICKS;
-        // Ensure first intersection ahead of spawn (c=0, r=1) cycles through Yellow->Red early
         if (c === 0 && r === 1) {
           phaseOffset = 310;
         }
 
         const approaches = [];
 
-        // 1. Northbound approach (cars arriving from South: y > iy + STOP_LINE_OFFSET, moving (0, -1))
+        // 1. Northbound approach (arriving from South +Y, moving North (0, -1), axis NS)
         if (r < GRID_STREETS - 1) {
           const sy = iy + STOP_LINE_OFFSET;
-          const p1 = { x: ix - spanHalf, y: sy };
-          const p2 = { x: ix + spanHalf, y: sy };
+          const p1 = { x: ix - raySpanHalf, y: sy };
+          const p2 = { x: ix + raySpanHalf, y: sy };
           approaches.push({
             axis: 'NS',
             nx: 0,
@@ -514,22 +515,24 @@ export class CityWorld {
             lineCoord: -sy,
             p1,
             p2,
-            paintP1: { x: ix + 2, y: sy },
-            paintP2: { x: ix + halfSt - 6, y: sy },
-            headX: ix + halfSt + 9,
-            headY: iy + halfSt + 14,
-            horizontalHead: false,
+            paintP1: { x: ix - paintSpanHalf, y: sy },
+            paintP2: { x: ix + paintSpanHalf, y: sy },
+            poleX: ix + halfSt + 8,
+            poleY: sy,
+            headX: ix + halfSt - 16,
+            headY: sy,
+            horizontalHead: true,
             state: 'GREEN',
             blockRays: false,
             bounds: { minX: p1.x, maxX: p2.x, minY: sy - 2, maxY: sy + 2 }
           });
         }
 
-        // 2. Southbound approach (cars arriving from North: y < iy - STOP_LINE_OFFSET, moving (0, +1))
+        // 2. Southbound approach (arriving from North -Y, moving South (0, +1), axis NS)
         if (r > 0) {
           const sy = iy - STOP_LINE_OFFSET;
-          const p1 = { x: ix - spanHalf, y: sy };
-          const p2 = { x: ix + spanHalf, y: sy };
+          const p1 = { x: ix - raySpanHalf, y: sy };
+          const p2 = { x: ix + raySpanHalf, y: sy };
           approaches.push({
             axis: 'NS',
             nx: 0,
@@ -537,22 +540,24 @@ export class CityWorld {
             lineCoord: sy,
             p1,
             p2,
-            paintP1: { x: ix - halfSt + 6, y: sy },
-            paintP2: { x: ix - 2, y: sy },
-            headX: ix - halfSt - 9,
-            headY: iy - halfSt - 14,
-            horizontalHead: false,
+            paintP1: { x: ix - paintSpanHalf, y: sy },
+            paintP2: { x: ix + paintSpanHalf, y: sy },
+            poleX: ix - halfSt - 8,
+            poleY: sy,
+            headX: ix - halfSt + 16,
+            headY: sy,
+            horizontalHead: true,
             state: 'GREEN',
             blockRays: false,
             bounds: { minX: p1.x, maxX: p2.x, minY: sy - 2, maxY: sy + 2 }
           });
         }
 
-        // 3. Eastbound approach (cars arriving from West: x < ix - STOP_LINE_OFFSET, moving (+1, 0))
+        // 3. Eastbound approach (arriving from West -X, moving East (+1, 0), axis EW)
         if (c > 0) {
           const sx = ix - STOP_LINE_OFFSET;
-          const p1 = { x: sx, y: iy - spanHalf };
-          const p2 = { x: sx, y: iy + spanHalf };
+          const p1 = { x: sx, y: iy - raySpanHalf };
+          const p2 = { x: sx, y: iy + raySpanHalf };
           approaches.push({
             axis: 'EW',
             nx: 1,
@@ -560,22 +565,24 @@ export class CityWorld {
             lineCoord: sx,
             p1,
             p2,
-            paintP1: { x: sx, y: iy + 2 },
-            paintP2: { x: sx, y: iy + halfSt - 6 },
-            headX: ix - halfSt - 14,
-            headY: iy + halfSt + 9,
-            horizontalHead: true,
+            paintP1: { x: sx, y: iy - paintSpanHalf },
+            paintP2: { x: sx, y: iy + paintSpanHalf },
+            poleX: sx,
+            poleY: iy + halfSt + 8,
+            headX: sx,
+            headY: iy + halfSt - 16,
+            horizontalHead: false,
             state: 'RED',
             blockRays: true,
             bounds: { minX: sx - 2, maxX: sx + 2, minY: p1.y, maxY: p2.y }
           });
         }
 
-        // 4. Westbound approach (cars arriving from East: x > ix + STOP_LINE_OFFSET, moving (-1, 0))
+        // 4. Westbound approach (arriving from East +X, moving West (-1, 0), axis EW)
         if (c < GRID_STREETS - 1) {
           const sx = ix + STOP_LINE_OFFSET;
-          const p1 = { x: sx, y: iy - spanHalf };
-          const p2 = { x: sx, y: iy + spanHalf };
+          const p1 = { x: sx, y: iy - raySpanHalf };
+          const p2 = { x: sx, y: iy + raySpanHalf };
           approaches.push({
             axis: 'EW',
             nx: -1,
@@ -583,11 +590,13 @@ export class CityWorld {
             lineCoord: -sx,
             p1,
             p2,
-            paintP1: { x: sx, y: iy - halfSt + 6 },
-            paintP2: { x: sx, y: iy - 2 },
-            headX: ix + halfSt + 14,
-            headY: iy - halfSt - 9,
-            horizontalHead: true,
+            paintP1: { x: sx, y: iy - paintSpanHalf },
+            paintP2: { x: sx, y: iy + paintSpanHalf },
+            poleX: sx,
+            poleY: iy - halfSt - 8,
+            headX: sx,
+            headY: iy - halfSt + 16,
+            horizontalHead: false,
             state: 'RED',
             blockRays: true,
             bounds: { minX: sx - 2, maxX: sx + 2, minY: p1.y, maxY: p2.y }
@@ -691,8 +700,8 @@ export class CityWorld {
   }
 
   /**
-   * Returns true if `car` is lawfully stopped or creeping within ~145px upstream
-   * of an active Red or Yellow stop-line (so its 2.5s stagnation timer pauses).
+   * Returns true if `car` is lawfully stopped or creeping within ~220px upstream
+   * of an active Red or Yellow stop-line (including behind queued NPCs) so stagnation pauses.
    */
   isWaitingAtRedLight(car) {
     if (!this.trafficLightsEnabled || Math.abs(car.speed) > 0.85) {
@@ -701,20 +710,24 @@ export class CityWorld {
 
     const fx = -Math.sin(car.angle);
     const fy = -Math.cos(car.angle);
+    const halfSt = STREET_WIDTH * 0.5 + 12;
 
     for (let i = 0; i < this.intersections.length; i++) {
       const inter = this.intersections[i];
-      if (Math.abs(car.x - inter.x) > 270 || Math.abs(car.y - inter.y) > 270) {
+      if (Math.abs(car.x - inter.x) > 340 || Math.abs(car.y - inter.y) > 340) {
         continue;
       }
       const apps = inter.approaches;
       for (let a = 0; a < apps.length; a++) {
         const app = apps[a];
         if (app.state === 'GREEN') continue;
-        if (fx * app.nx + fy * app.ny < 0.5) continue;
+        if (fx * app.nx + fy * app.ny <= 0.35) continue;
+
+        if (app.axis === 'NS' && Math.abs(car.x - inter.x) > halfSt) continue;
+        if (app.axis === 'EW' && Math.abs(car.y - inter.y) > halfSt) continue;
 
         const signedDist = app.lineCoord - (car.x * app.nx + car.y * app.ny);
-        if (signedDist >= -4 && signedDist <= 155) {
+        if (signedDist >= 0 && signedDist <= 220) {
           return true;
         }
       }
@@ -723,40 +736,42 @@ export class CityWorld {
   }
 
   /**
-   * Checks whether a vehicle moving from (prevX, prevY) -> (currX, currY)
-   * just crossed an active RED stop-line in its travel direction.
+   * Swept segment check comparing `(prevX, prevY) -> (currX, currY)` against active RED
+   * stop-line segments so fast cars cannot tunnel through a red light between ticks.
    */
   checkRedLightViolation(prevX, prevY, currX, currY, angle) {
     if (!this.trafficLightsEnabled) return false;
 
+    const moveDx = currX - prevX;
+    const moveDy = currY - prevY;
+    if (Math.abs(moveDx) < 1e-5 && Math.abs(moveDy) < 1e-5) return false;
+
     const fx = -Math.sin(angle);
     const fy = -Math.cos(angle);
-    const halfSt = STREET_WIDTH * 0.5 + 8;
+    const prevPt = { x: prevX, y: prevY };
+    const currPt = { x: currX, y: currY };
 
     for (let i = 0; i < this.intersections.length; i++) {
       const inter = this.intersections[i];
-      if (Math.abs(currX - inter.x) > 160 || Math.abs(currY - inter.y) > 160) {
+      if (Math.abs(currX - inter.x) > 175 || Math.abs(currY - inter.y) > 175) {
         continue;
       }
       const apps = inter.approaches;
       for (let a = 0; a < apps.length; a++) {
         const app = apps[a];
         if (app.state !== 'RED') continue;
-        if (fx * app.nx + fy * app.ny < 0.5) continue;
+        if (fx * app.nx + fy * app.ny <= 0.35) continue;
+        // Must be moving upstream -> downstream across the stop-line
+        if (moveDx * app.nx + moveDy * app.ny <= 0) continue;
 
-        // Lateral street bounds check
-        if (app.axis === 'NS' && Math.abs(currX - inter.x) > halfSt) continue;
-        if (app.axis === 'EW' && Math.abs(currY - inter.y) > halfSt) continue;
-
-        // Front bumper offset (+20px ahead of center)
-        const prevFront =
-          app.lineCoord - ((prevX + fx * 20) * app.nx + (prevY + fy * 20) * app.ny);
-        const currFront =
-          app.lineCoord - ((currX + fx * 20) * app.nx + (currY + fy * 20) * app.ny);
-
-        if (prevFront > 0 && currFront <= 0) {
-          this.violationFlashes.push({ x: currX, y: currY, life: 20 });
-          return true;
+        const prevSigned = app.lineCoord - (prevX * app.nx + prevY * app.ny);
+        const currSigned = app.lineCoord - (currX * app.nx + currY * app.ny);
+        if (prevSigned >= 0 && currSigned < 0) {
+          const hit = getIntersection(prevPt, currPt, app.p1, app.p2);
+          if (hit) {
+            this.violationFlashes.push({ x: hit.x, y: hit.y, life: 22 });
+            return true;
+          }
         }
       }
     }
@@ -764,33 +779,34 @@ export class CityWorld {
   }
 
   /**
-   * Returns distance (in px) from (x, y) to the closest upcoming RED or stoppable YELLOW
-   * stop-line ahead within `maxLookahead` px, or null if clear/Green.
+   * Returns distance (in px) from vehicle center `(x, y)` to the closest upcoming RED
+   * or stoppable YELLOW stop-line ahead within `maxLookahead` px, or null if clear/Green.
    */
-  getUpcomingStopDistance(x, y, angle, maxLookahead = 145) {
+  getUpcomingStopDistance(x, y, angle, maxLookahead = 155) {
     if (!this.trafficLightsEnabled) return null;
 
     const fx = -Math.sin(angle);
     const fy = -Math.cos(angle);
-    const halfSt = STREET_WIDTH * 0.5 + 8;
+    const halfSt = STREET_WIDTH * 0.5 + 10;
     let minStopDist = null;
 
     for (let i = 0; i < this.intersections.length; i++) {
       const inter = this.intersections[i];
-      if (Math.abs(x - inter.x) > 260 || Math.abs(y - inter.y) > 260) continue;
+      if (Math.abs(x - inter.x) > 275 || Math.abs(y - inter.y) > 275) continue;
 
       const apps = inter.approaches;
       for (let a = 0; a < apps.length; a++) {
         const app = apps[a];
         if (app.state === 'GREEN') continue;
-        if (fx * app.nx + fy * app.ny < 0.65) continue;
+        if (fx * app.nx + fy * app.ny < 0.55) continue;
 
         if (app.axis === 'NS' && Math.abs(x - inter.x) > halfSt) continue;
         if (app.axis === 'EW' && Math.abs(y - inter.y) > halfSt) continue;
 
         const signedDist = app.lineCoord - (x * app.nx + y * app.ny);
-        // On Yellow, if front bumper is already < 14px from stop-line, proceed safely through
-        const minCommit = app.state === 'YELLOW' ? 36 : 4;
+        // Stop target for NPC center is 28px upstream (front bumper 6px before line).
+        // Never freeze an NPC whose front bumper (22px) has already crossed the stop-line (< 22px).
+        const minCommit = app.state === 'YELLOW' ? 38 : 22;
         if (signedDist >= minCommit && signedDist <= maxLookahead) {
           if (minStopDist === null || signedDist < minStopDist) {
             minStopDist = signedDist;
@@ -1843,41 +1859,72 @@ export class CityWorld {
         const app = apps[a];
         const st = app.state;
 
-        // 1. Subtle painted/lit stop-line bar across the approach lane
-        ctx.beginPath();
-        ctx.moveTo(app.paintP1.x, app.paintP1.y);
-        ctx.lineTo(app.paintP2.x, app.paintP2.y);
-        ctx.lineWidth = st === 'RED' ? 3.4 : 2.6;
+        // 1. Full-width stop-line bar across the approach:
+        // Bright crimson on RED, bright amber on YELLOW, subtle faint guide on GREEN
         if (st === 'RED') {
+          ctx.beginPath();
+          ctx.moveTo(app.paintP1.x, app.paintP1.y);
+          ctx.lineTo(app.paintP2.x, app.paintP2.y);
+          ctx.lineWidth = 7;
           ctx.strokeStyle = isNight
-            ? 'rgba(255, 42, 85, 0.82)'
-            : 'rgba(244, 63, 94, 0.72)';
-        } else if (st === 'YELLOW') {
-          ctx.strokeStyle = isNight
-            ? 'rgba(251, 191, 36, 0.8)'
-            : 'rgba(245, 158, 11, 0.7)';
-        } else {
-          ctx.strokeStyle = isNight
-            ? 'rgba(34, 197, 94, 0.48)'
-            : 'rgba(34, 197, 94, 0.34)';
-        }
-        ctx.stroke();
+            ? 'rgba(255, 42, 85, 0.28)'
+            : 'rgba(255, 42, 85, 0.2)';
+          ctx.stroke();
 
-        // 2. Compact 3-lens corner signal head housing
+          ctx.lineWidth = 3.8;
+          ctx.strokeStyle = '#ff2a55';
+          ctx.stroke();
+        } else if (st === 'YELLOW') {
+          ctx.beginPath();
+          ctx.moveTo(app.paintP1.x, app.paintP1.y);
+          ctx.lineTo(app.paintP2.x, app.paintP2.y);
+          ctx.lineWidth = 6;
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.22)';
+          ctx.stroke();
+
+          ctx.lineWidth = 3.4;
+          ctx.strokeStyle = '#fbbf24';
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.setLineDash([8, 10]);
+          ctx.moveTo(app.paintP1.x, app.paintP1.y);
+          ctx.lineTo(app.paintP2.x, app.paintP2.y);
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = isNight
+            ? 'rgba(34, 197, 94, 0.24)'
+            : 'rgba(34, 197, 94, 0.16)';
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // 2. Mast-arm pole connecting sidewalk anchor directly to overhanging signal head
         const hx = app.headX;
         const hy = app.headY;
-        const hw = app.horizontalHead ? 18 : 7.5;
-        const hh = app.horizontalHead ? 7.5 : 18;
+        ctx.beginPath();
+        ctx.moveTo(app.poleX, app.poleY);
+        ctx.lineTo(hx, hy);
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#64748b';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(app.poleX, app.poleY, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fill();
+
+        const hw = app.horizontalHead ? 19 : 8;
+        const hh = app.horizontalHead ? 8 : 19;
 
         ctx.fillStyle = '#090d16';
-        ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.roundRect(hx - hw * 0.5, hy - hh * 0.5, hw, hh, 3);
         ctx.fill();
         ctx.stroke();
 
-        const offsets = [-5, 0, 5];
+        const offsets = [-5.2, 0, 5.2];
         const states = ['RED', 'YELLOW', 'GREEN'];
         const activeColors = ['#ff2a55', '#fbbf24', '#22c55e'];
         const dimColors = ['#3b121d', '#3b2e10', '#0e3321'];
@@ -1888,7 +1935,7 @@ export class CityWorld {
           const isLit = st === states[k];
 
           ctx.beginPath();
-          ctx.arc(lx, ly, isLit ? 2.1 : 1.6, 0, Math.PI * 2);
+          ctx.arc(lx, ly, isLit ? 2.3 : 1.6, 0, Math.PI * 2);
           ctx.fillStyle = isLit ? activeColors[k] : dimColors[k];
           ctx.fill();
 

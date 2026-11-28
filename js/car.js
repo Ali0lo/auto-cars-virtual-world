@@ -244,7 +244,9 @@ export class Car {
       // Pause 2.5s stagnation & low-speed auto-kill while lawfully waiting at a red light
       const waitingAtRed = this.useBrain && world.isWaitingAtRedLight(this);
 
-      if (!waitingAtRed) {
+      if (waitingAtRed) {
+        this._lowSpeedTicks = 0;
+      } else {
         const ringIdx = this.ticksAlive % STAGNATION_WINDOW_TICKS;
         const prevWindowBest = this._progressRing[ringIdx];
         this._progressRing[ringIdx] = this.bestDistance;
